@@ -10,7 +10,10 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "tsc --outDir dist/unit && node --test \"dist/unit/src/**/*.test.js\"",
-    "test:e2e": "tsc --outDir dist/e2e && node --test \"dist/e2e/test/**/*.test.js\""
+    "test:e2e": "tsc --outDir dist/e2e && node --test \"dist/e2e/test/**/*.test.js\"",
+    "generate": "node scripts/drizzle.mjs generate",
+    "migrate": "node scripts/drizzle.mjs migrate",
+    "seed": "npm run build && node dist/database/seed.js"
   },
   "dependencies": {
     "@nestjs/common": "^12.6.3",
@@ -21,9 +24,11 @@
     "amqplib": "2.4.3",
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
+    "drizzle-orm": "0.45.4",
     "helmet": "8.3.0",
     "ioredis": "6.1.0",
     "jose": "6.2.18",
+    "pg": "8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
   },
@@ -31,10 +36,17 @@
     "@eslint/js": "^10.0.1",
     "@types/express": "5.0.6",
     "@types/node": "^26.6.11",
+    "@types/pg": "8.23.1",
+    "drizzle-kit": "0.31.11",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
     "prettier": "^3.10.1",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.4"
+    }
   }
 }
