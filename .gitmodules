@@ -1,0 +1,12 @@
+[submodule "backend/identity"]
+	path = backend/identity
+	url = https://github.com/BrikenaAhmeti/facility-maintenance-backend-identity.git
+[submodule "backend/property"]
+	path = backend/property
+	url = https://github.com/BrikenaAhmeti/facility-maintenance-backend-property.git
+[submodule "backend/notification"]
+	path = backend/notification
+	url = https://github.com/BrikenaAhmeti/facility-maintenance-backend-notifications.git
+[submodule "frontend"]
+	path = frontend
+	url = https://github.com/BrikenaAhmeti/facility-maintenance-frontend.git

@@ -3,3 +3,5 @@ dist/
 coverage/
 .env
 !/.gitignore
+/env/*.env
+/facility-maintenance-submission.zip

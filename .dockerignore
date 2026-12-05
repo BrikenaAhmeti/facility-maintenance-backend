@@ -6,3 +6,8 @@ coverage
 **/.env*
 test
 **/*.test.ts
+backend
+frontend
+env
+infra
+facility-maintenance-submission.zip

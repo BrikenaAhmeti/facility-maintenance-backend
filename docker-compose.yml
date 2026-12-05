@@ -1,0 +1,157 @@
+x-healthcheck: &healthcheck
+  interval: 5s
+  timeout: 5s
+  retries: 12
+  start_period: 10s
+
+x-backend-healthcheck: &backend-healthcheck
+  <<: *healthcheck
+  test:
+    - CMD
+    - node
+    - -e
+    - >-
+      fetch('http://127.0.0.1:' + process.env.PORT + '/health')
+      .then(response => process.exit(response.ok ? 0 : 1), () => process.exit(1))
+
+services:
+  postgres:
+    image: postgres:19.0-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./database/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, postgres]
+
+  mongo:
+    image: mongo:9.0.8
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --host
+        - 127.0.0.1
+        - --eval
+        - "quit(db.adminCommand('ping').ok === 1 ? 0 : 1)"
+
+  redis:
+    image: redis:8.12.0-alpine
+    command:
+      [redis-server, --appendonly, 'yes', --maxmemory, 256mb, --maxmemory-policy, volatile-lru]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, redis-cli, ping]
+
+  rabbitmq:
+    image: rabbitmq:4.4.1-management-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: facility
+      RABBITMQ_DEFAULT_PASS: facility
+    ports:
+      - '127.0.0.1:15672:15672'
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, su-exec, rabbitmq, rabbitmq-diagnostics, -q, check_running]
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    ports:
+      - '127.0.0.1:8025:8025'
+    volumes:
+      - mailpit-data:/data
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, /mailpit, readyz]
+
+  identity:
+    build: ./backend/identity
+    env_file: ./env/identity.env
+    ports:
+      - '127.0.0.1:3001:3001'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *backend-healthcheck
+
+  property:
+    build: ./backend/property
+    env_file: ./env/property.env
+    ports:
+      - '127.0.0.1:3002:3002'
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *backend-healthcheck
+
+  maintenance:
+    build: .
+    env_file: ./env/maintenance.env
+    ports:
+      - '127.0.0.1:3000:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *backend-healthcheck
+
+  notification:
+    build: ./backend/notification
+    env_file: ./env/notification.env
+    ports:
+      - '127.0.0.1:3003:3003'
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    healthcheck: *backend-healthcheck
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:3001/api/v1}
+    ports:
+      - '127.0.0.1:8080:8080'
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, wget, -q, --spider, 'http://127.0.0.1:8080/']
+
+volumes:
+  postgres-data:
+  mongo-data:
+  mongo-config:
+  redis-data:
+  rabbitmq-data:
+  mailpit-data:
