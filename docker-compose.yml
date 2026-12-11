@@ -176,6 +176,7 @@ services:
     image: grafana/grafana:13.4.0
     environment:
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana-admin-password
+      GF_PLUGINS_PREINSTALL_DISABLED: 'true'
     secrets:
       - grafana-admin-password
     ports:
