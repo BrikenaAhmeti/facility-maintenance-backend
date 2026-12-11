@@ -63,6 +63,7 @@ services:
       - '127.0.0.1:15672:15672'
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
+      - ./infra/monitoring/rabbitmq-enabled-plugins:/etc/rabbitmq/enabled_plugins:ro
     healthcheck:
       <<: *healthcheck
       test: [CMD, su-exec, rabbitmq, rabbitmq-diagnostics, -q, check_running]
@@ -148,6 +149,52 @@ services:
       <<: *healthcheck
       test: [CMD, wget, -q, --spider, 'http://127.0.0.1:8080/']
 
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.99.0-alpine
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:9121/metrics']
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    ports:
+      - '127.0.0.1:9090:9090'
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:9090/-/ready']
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana-admin-password
+    secrets:
+      - grafana-admin-password
+    ports:
+      - '127.0.0.1:3004:3000'
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:3000/api/health']
+
+secrets:
+  grafana-admin-password:
+    environment: GRAFANA_ADMIN_PASSWORD
+
 volumes:
   postgres-data:
   mongo-data:
@@ -155,3 +202,5 @@ volumes:
   redis-data:
   rabbitmq-data:
   mailpit-data:
+  prometheus-data:
+  grafana-data:
