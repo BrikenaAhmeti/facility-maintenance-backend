@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: domus
+
+resources:
+  - identity.yaml
+  - property.yaml
+  - notification.yaml
+  - frontend.yaml
+  - gateway.yaml
+  - routes.yaml
+  - login-rate-limit.yaml

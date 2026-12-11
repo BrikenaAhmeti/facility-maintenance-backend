@@ -1,0 +1,27 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: domus
+spec:
+  gatewayClassName: domus-local
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 8000
+      hostname: domus.localhost
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https
+      protocol: HTTPS
+      port: 8443
+      hostname: domus.localhost
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: domus-tls
+            group: ''
+            kind: Secret
+      allowedRoutes:
+        namespaces:
+          from: Same

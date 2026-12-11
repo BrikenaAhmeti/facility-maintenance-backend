@@ -1,0 +1,104 @@
+# Facility Maintenance
+
+This repository contains the Maintenance API and the local stack for Identity, Property,
+Notifications, and the frontend.
+
+## Requirements
+
+- Git, Docker with Compose v2, and OpenSSL.
+- For Kubernetes, Kind v0.33.0, kubectl 1.37.x, Helm 4, and mkcert for a locally trusted certificate.
+
+## Clone and configure
+
+```sh
+git clone --recurse-submodules https://github.com/BrikenaAhmeti/facility-maintenance-backend.git
+cd facility-maintenance-backend
+```
+
+For an existing checkout, run `git submodule update --init --recursive`.
+
+```sh
+for service in identity property maintenance notification; do
+  if [ ! -f "env/$service.env" ]; then
+    cp "env/$service.env.example" "env/$service.env"
+  fi
+done
+```
+
+Set `JWT_PUBLIC_KEY` in all four env files to the same RSA public key of at least 2048 bits.
+Write the PEM on one line with literal `\n` between its lines. If you need a key pair, these
+commands keep the private key in a temporary directory outside the repository.
+
+```sh
+jwtDir=$(mktemp -d)
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$jwtDir/jwt-key.pem"
+openssl pkey -in "$jwtDir/jwt-key.pem" -pubout | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 } END { print "" }'
+```
+
+Export `GRAFANA_ADMIN_PASSWORD` with a password of your choice before starting either stack.
+
+## Docker Compose
+
+Keep `CORS_ORIGIN=http://localhost:8080` in the service env files for Compose.
+
+```sh
+docker compose up --build -d --wait
+docker compose ps
+```
+
+Use `docker compose down` to stop Compose. Run one local stack at a time to avoid port conflicts.
+
+## Kubernetes
+
+Set `CORS_ORIGIN=https://domus.localhost` in the four service env files. The Postgres and RabbitMQ
+passwords default to the values in the env examples. If you use different values, export
+`KUBE_POSTGRES_PASSWORD` and `KUBE_RABBITMQ_PASSWORD` and match them in the database and broker URLs.
+
+```sh
+mkdir -p infra/nginx/certs
+mkcert -install
+mkcert -cert-file infra/nginx/certs/domus.localhost.pem \
+  -key-file infra/nginx/certs/domus.localhost-key.pem domus.localhost
+scripts/k8s-up.sh
+```
+
+The script creates or reuses the `domus` Kind cluster, installs Traefik and the Gateway API CRDs,
+creates the runtime secrets, builds and loads the five `:local` images, and waits for the
+deployments to become ready. The frontend uses `/api/v1` through the local Gateway.
+
+In another terminal, run `scripts/port-forward.sh` for Grafana, Prometheus, RabbitMQ management,
+and Mailpit. Stop the forwards with Ctrl+C. Use `scripts/k8s-down.sh` to delete the Kind cluster
+and its data.
+
+## URLs and ports
+
+| Service              | Docker Compose                                        | Kubernetes                                                 |
+| -------------------- | ----------------------------------------------------- | ---------------------------------------------------------- |
+| Frontend             | [localhost:8080](http://localhost:8080)               | [domus.localhost](https://domus.localhost)                 |
+| API                  | Ports 3000–3003 under `/api/v1`                       | [domus.localhost/api/v1](https://domus.localhost/api/v1)   |
+| Maintenance health   | [localhost:3000/health](http://localhost:3000/health) | `maintenance:3000/health` in the cluster                   |
+| Identity health      | [localhost:3001/health](http://localhost:3001/health) | `identity:3001/health` in the cluster                      |
+| Property health      | [localhost:3002/health](http://localhost:3002/health) | `property:3002/health` in the cluster                      |
+| Notifications health | [localhost:3003/health](http://localhost:3003/health) | `notification:3003/health` in the cluster                  |
+| Grafana              | [localhost:3004](http://localhost:3004)               | [localhost:3000](http://localhost:3000) via port-forward   |
+| Prometheus           | [localhost:9090](http://localhost:9090)               | [localhost:9090](http://localhost:9090) via port-forward   |
+| RabbitMQ management  | [localhost:15672](http://localhost:15672)             | [localhost:15672](http://localhost:15672) via port-forward |
+| Mailpit              | [localhost:8025](http://localhost:8025)               | [localhost:8025](http://localhost:8025) via port-forward   |
+
+The Kubernetes Gateway serves HTTPS on 443 and redirects HTTP on 80. Grafana's default username
+is `admin`. RabbitMQ uses the `facility` account and the configured broker password.
+
+## GitHub Actions
+
+**Local Kubernetes Deploy** runs on pushes to `main` and can be started manually with a GHCR tag.
+It defaults to `latest`. The selected tag must exist for all five Facility Maintenance images.
+The workflow creates a fresh Kind cluster on the runner, loads the published images, and checks
+service health and admin login through the Gateway.
+
+Set the `JWT_PUBLIC_KEY` and `JWT_PRIVATE_KEY` Actions secrets to the matching RSA PEMs. Set
+`SMOKE_ADMIN_EMAIL` and `SMOKE_ADMIN_PASSWORD` to match the Identity admin seed. The runner
+applies migrations and seeds when the Identity submodule includes `seeds/*.sql`. The current
+Identity checkout needs the admin seed and `/api/v1/auth/login` before the login check can pass.
+
+For private submodules, set `SUBMODULES_TOKEN` to a token with read access to their repositories.
+For private GHCR packages, grant this repository read access under each package's Actions settings.

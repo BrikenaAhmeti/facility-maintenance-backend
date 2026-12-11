@@ -1,0 +1,120 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: http-redirect
+spec:
+  parentRefs:
+    - name: domus
+      sectionName: http
+  hostnames:
+    - domus.localhost
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            port: 443
+            statusCode: 308
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: application
+spec:
+  parentRefs:
+    - name: domus
+      sectionName: https
+  hostnames:
+    - domus.localhost
+  rules:
+    - matches:
+        - path:
+            type: RegularExpression
+            value: '(?i)^/api/v1/auth/login/?$'
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: login-rate-limit
+      backendRefs:
+        - name: identity
+          port: 3001
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/v1/auth
+        - path:
+            type: PathPrefix
+            value: /api/v1/registration-requests
+        - path:
+            type: PathPrefix
+            value: /api/v1/users
+        - path:
+            type: PathPrefix
+            value: /api/v1/clients
+      backendRefs:
+        - name: identity
+          port: 3001
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/v1/nodes
+        - path:
+            type: PathPrefix
+            value: /api/v1/items
+        - path:
+            type: PathPrefix
+            value: /api/v1/catalog
+      backendRefs:
+        - name: property
+          port: 3002
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/v1/work-orders
+        - path:
+            type: PathPrefix
+            value: /api/v1/dashboard
+        - path:
+            type: PathPrefix
+            value: /api/v1/invoices
+        - path:
+            type: PathPrefix
+            value: /api/v1/schedules
+      backendRefs:
+        - name: maintenance
+          port: 3000
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/v1/notifications
+      backendRefs:
+        - name: notification
+          port: 3003
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: frontend
+          port: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: notification-websocket
+spec:
+  parentRefs:
+    - name: domus
+      sectionName: https
+  hostnames:
+    - domus.localhost
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /ws
+      backendRefs:
+        - name: notification
+          port: 3003
