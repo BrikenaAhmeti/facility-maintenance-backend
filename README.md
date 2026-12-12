@@ -26,6 +26,7 @@ done
 ```
 
 Set `JWT_PUBLIC_KEY` in all four env files to the same RSA public key of at least 2048 bits.
+Set `JWT_PRIVATE_KEY` in `env/identity.env` to the matching private key.
 Write the PEM on one line with literal `\n` between its lines. If you need a key pair, these
 commands keep the private key in a temporary directory outside the repository.
 
@@ -115,9 +116,9 @@ The workflow creates a fresh Kind cluster on the runner, loads the published ima
 service health and admin login through the Gateway.
 
 Set the `JWT_PUBLIC_KEY` and `JWT_PRIVATE_KEY` Actions secrets to the matching RSA PEMs. Set
-`SMOKE_ADMIN_EMAIL` and `SMOKE_ADMIN_PASSWORD` to match the Identity admin seed. The runner
-applies migrations and seeds when the Identity submodule includes `seeds/*.sql`. The current
-Identity checkout needs the admin seed and `/api/v1/auth/login` before the login check can pass.
+`SMOKE_ADMIN_EMAIL` to `admin@facility.test` and set `SMOKE_ADMIN_PASSWORD` to the seed password.
+The runner applies the pinned Identity submodule's migrations and uses `SMOKE_ADMIN_PASSWORD`
+as `SEED_PASSWORD` before it checks `/api/v1/auth/login`.
 
 For private submodules, set `SUBMODULES_TOKEN` to a token with read access to their repositories.
 For private GHCR packages, grant this repository read access under each package's Actions settings.

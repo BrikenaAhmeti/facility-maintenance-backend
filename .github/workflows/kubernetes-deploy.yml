@@ -97,15 +97,17 @@ jobs:
           scripts/k8s-up.sh "$IMAGE_TAG"
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: hashFiles('backend/identity/seeds/*.sql') != ''
+        if: hashFiles('backend/identity/migrations/*.sql') != ''
         with:
           node-version-file: backend/identity/.nvmrc
           cache: npm
           cache-dependency-path: backend/identity/package-lock.json
 
       - name: Seed the Identity database
-        if: hashFiles('backend/identity/seeds/*.sql') != ''
+        if: hashFiles('backend/identity/migrations/*.sql') != ''
         working-directory: backend/identity
+        env:
+          SEED_PASSWORD: ${{ secrets.SMOKE_ADMIN_PASSWORD }}
         run: |
           set -euo pipefail
           forwardLog=$(mktemp)
@@ -170,7 +172,7 @@ jobs:
 
           : "${SMOKE_ADMIN_EMAIL:?Set the SMOKE_ADMIN_EMAIL repository secret}"
           : "${SMOKE_ADMIN_PASSWORD:?Set the SMOKE_ADMIN_PASSWORD repository secret}"
-          loginStatus=$(jq -cn '{email: env.SMOKE_ADMIN_EMAIL, password: env.SMOKE_ADMIN_PASSWORD}' | \
+          loginStatus=$(jq -cn '{email: env.SMOKE_ADMIN_EMAIL, password: env.SMOKE_ADMIN_PASSWORD, client: "web"}' | \
             curl "${curlArgs[@]}" --json @- --output /dev/null --write-out '%{http_code}' \
               https://domus.localhost/api/v1/auth/login)
           if [[ "$loginStatus" != 2[0-9][0-9] ]]; then

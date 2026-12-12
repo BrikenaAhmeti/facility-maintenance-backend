@@ -27,6 +27,9 @@ spec:
           envFrom:
             - secretRef:
                 name: identity-env
+          env:
+            - name: TRUST_PROXY
+              value: 10.244.0.0/16
           ports:
             - name: http
               containerPort: 3001
