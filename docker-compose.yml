@@ -64,9 +64,11 @@ services:
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
       - ./infra/monitoring/rabbitmq-enabled-plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./infra/rabbitmq:/etc/rabbitmq/service-users:ro
     healthcheck:
       <<: *healthcheck
-      test: [CMD, su-exec, rabbitmq, rabbitmq-diagnostics, -q, check_running]
+      timeout: 30s
+      test: [CMD, sh, /etc/rabbitmq/service-users/ready.sh]
 
   mailpit:
     image: axllent/mailpit:v1.34.1

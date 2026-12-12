@@ -88,7 +88,6 @@ jobs:
           for service in identity property maintenance notification; do
             sed -e '/^JWT_PUBLIC_KEY=/d' -e '/^JWT_PRIVATE_KEY=/d' -e '/^CORS_ORIGIN=/d' \
               -e "s|postgresql://postgres:postgres@|postgresql://postgres:$KUBE_POSTGRES_PASSWORD@|" \
-              -e "s|amqp://facility:facility@|amqp://facility:$KUBE_RABBITMQ_PASSWORD@|" \
               "env/$service.env.example" > "env/$service.env"
             printf 'CORS_ORIGIN=https://domus.localhost\nJWT_PUBLIC_KEY=%s\n' "$jwtPublicKey" \
               >> "env/$service.env"

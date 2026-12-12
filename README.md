@@ -50,9 +50,9 @@ Use `docker compose down` to stop Compose. Run one local stack at a time to avoi
 
 ## Kubernetes
 
-Set `CORS_ORIGIN=https://domus.localhost` in the four service env files. The Postgres and RabbitMQ
-passwords default to the values in the env examples. If you use different values, export
-`KUBE_POSTGRES_PASSWORD` and `KUBE_RABBITMQ_PASSWORD` and match them in the database and broker URLs.
+Set `CORS_ORIGIN=https://domus.localhost` in the four service env files. If you change
+`KUBE_POSTGRES_PASSWORD`, use the same password in the Postgres URLs. `KUBE_RABBITMQ_PASSWORD`
+sets the password for the `facility` management account.
 
 ```sh
 mkdir -p infra/nginx/certs
@@ -86,7 +86,26 @@ and its data.
 | Mailpit              | [localhost:8025](http://localhost:8025)               | [localhost:8025](http://localhost:8025) via port-forward   |
 
 The Kubernetes Gateway serves HTTPS on 443 and redirects HTTP on 80. Grafana's default username
-is `admin`. RabbitMQ uses the `facility` account and the configured broker password.
+is `admin`. Sign in to RabbitMQ management as `facility`.
+
+## Service events
+
+Compose and Kubernetes provision a RabbitMQ account for each service. If you already have service
+env files, update their `RABBITMQ_URL` values from the matching examples. For a separate deployment,
+use the service's own RabbitMQ credentials and a RabbitMQ version of at least 4.3. Set
+`RABBITMQ_TLS=true` to use `amqps` and use the broker's TLS port in the URL.
+
+Use `EventPublisher` to send an event on the `events` topic exchange. A service can register an
+`EventConsumer` subclass with an `eventSubscription` and a validation class for each type and
+version it handles. Successful event IDs are kept per service in Redis for seven days. Failed
+handlers get three delayed retries before the message goes to `events.<service>.dead-letter`.
+Invalid envelopes and payloads go directly to that queue.
+
+Each backend exposes `npm run events:replay`. Register an `EventReplay` provider that yields
+the service's current state as events. Replay assigns fresh event IDs so consumers can process
+those snapshots.
+
+RabbitMQ handles the retry delay and delivery limit on the service's quorum queue. [RabbitMQ quorum queues](https://www.rabbitmq.com/docs/quorum-queues)
 
 ## GitHub Actions
 

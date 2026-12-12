@@ -1,0 +1,58 @@
+{
+  "users": [
+    {
+      "name": "identity",
+      "password_hash": "ld3ZRNrol/FTmm5gRthzQOzWTqVdEXjdwjZQ5Z/Re8R+LR7Q",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "property",
+      "password_hash": "XoP/n2BOx+mMElIizNRz2qmBMpKlJwV2EEgFtbpNq5FlQClS",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "maintenance",
+      "password_hash": "El2y8X9hPxLJcXWV9wSvn2OnslnFBBwxjR8Phsb9Q5Vhdcee",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "notification",
+      "password_hash": "wNWcP3ZbZmlFzy0g4WlfNEgrojKbx68HHRxQej4cP1lFfgAA",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    }
+  ],
+  "permissions": [
+    {
+      "user": "identity",
+      "vhost": "/",
+      "configure": "^(events|events\\.identity(\\.dead-letter)?)$",
+      "write": "^(events|amq\\.default|events\\.identity(\\.dead-letter)?)$",
+      "read": "^(events|events\\.identity(\\.dead-letter)?)$"
+    },
+    {
+      "user": "property",
+      "vhost": "/",
+      "configure": "^(events|events\\.property(\\.dead-letter)?)$",
+      "write": "^(events|amq\\.default|events\\.property(\\.dead-letter)?)$",
+      "read": "^(events|events\\.property(\\.dead-letter)?)$"
+    },
+    {
+      "user": "maintenance",
+      "vhost": "/",
+      "configure": "^(events|events\\.maintenance(\\.dead-letter)?)$",
+      "write": "^(events|amq\\.default|events\\.maintenance(\\.dead-letter)?)$",
+      "read": "^(events|events\\.maintenance(\\.dead-letter)?)$"
+    },
+    {
+      "user": "notification",
+      "vhost": "/",
+      "configure": "^(events|events\\.notification(\\.dead-letter)?|notifications)$",
+      "write": "^(events|amq\\.default|events\\.notification(\\.dead-letter)?|notifications)$",
+      "read": "^(events|events\\.notification(\\.dead-letter)?|notifications)$"
+    }
+  ]
+}
