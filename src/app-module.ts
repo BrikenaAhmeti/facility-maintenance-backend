@@ -7,12 +7,18 @@ import { SharedModule } from './shared/shared-module';
 import { ChangeWorkOrderHandler } from './work-orders/change-work-order';
 import { ReportWorkOrderHandler } from './work-orders/report-work-order';
 import { WorkOrderController } from './work-orders/work-order-controller';
+import {
+  AddWorkOrderAttachmentHandler,
+  AddWorkOrderLogHandler,
+  AddWorkOrderPartHandler,
+} from './work-orders/work-order-entries';
 import { WorkOrderEvents } from './work-orders/work-order-events';
 import {
   GetWorkOrderHandler,
   ListWorkOrdersHandler,
   SuggestTechniciansHandler,
 } from './work-orders/work-order-queries';
+import { WorkOrderStorage } from './work-orders/work-order-storage';
 
 @Module({
   imports: [SharedModule.forService('maintenance')],
@@ -26,7 +32,11 @@ import {
     ListWorkOrdersHandler,
     GetWorkOrderHandler,
     SuggestTechniciansHandler,
+    AddWorkOrderLogHandler,
+    AddWorkOrderPartHandler,
+    AddWorkOrderAttachmentHandler,
     WorkOrderEvents,
+    WorkOrderStorage,
   ],
 })
 export class AppModule {}

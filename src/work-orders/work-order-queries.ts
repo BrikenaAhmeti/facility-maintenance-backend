@@ -17,6 +17,11 @@ import {
 import { Database } from '../database/database';
 import { technicianProjections } from '../database/maintenance-schema';
 import {
+  workOrderAttachmentRecord,
+  workOrderAttachments,
+  workOrderEntryRecord,
+  workOrderLogs,
+  workOrderParts,
   workOrderRecord,
   workOrders,
   workOrderStatusHistory,
@@ -31,7 +36,13 @@ import {
   workOrderScope,
 } from './work-order-access';
 import type { ListWorkOrdersDto } from './work-order-dto';
+import type {
+  WorkOrderAttachmentRecord,
+  WorkOrderLogRecord,
+  WorkOrderPartRecord,
+} from './work-order-entries';
 import { openWorkOrderStatuses } from './work-order-status';
+import { WorkOrderStorage } from './work-order-storage';
 
 type WorkOrderPage = {
   data: WorkOrderRecord[];
@@ -125,7 +136,12 @@ export class ListWorkOrdersHandler implements IQueryHandler<ListWorkOrdersQuery>
 }
 
 export class GetWorkOrderQuery extends Query<
-  WorkOrderRecord & { history: WorkOrderHistoryEntry[] }
+  WorkOrderRecord & {
+    history: WorkOrderHistoryEntry[];
+    logs: WorkOrderLogRecord[];
+    parts: WorkOrderPartRecord[];
+    attachments: WorkOrderAttachmentRecord[];
+  }
 > {
   constructor(
     readonly user: AuthenticatedUser,
@@ -137,10 +153,13 @@ export class GetWorkOrderQuery extends Query<
 
 @QueryHandler(GetWorkOrderQuery)
 export class GetWorkOrderHandler implements IQueryHandler<GetWorkOrderQuery> {
-  constructor(private readonly database: Database) {}
+  constructor(
+    private readonly database: Database,
+    private readonly storage: WorkOrderStorage,
+  ) {}
 
-  execute({ user, id }: GetWorkOrderQuery) {
-    return this.database.client.transaction(
+  async execute({ user, id }: GetWorkOrderQuery) {
+    const { order, history, logs, parts, attachments } = await this.database.client.transaction(
       async (transaction) => {
         const order = await requireWorkOrder(transaction, user, id);
         const history = await transaction
@@ -158,16 +177,40 @@ export class GetWorkOrderHandler implements IQueryHandler<GetWorkOrderQuery> {
           .from(workOrderStatusHistory)
           .where(eq(workOrderStatusHistory.workOrderId, id))
           .orderBy(workOrderStatusHistory.sequence);
-        return {
-          ...workOrderRecord(order),
-          history: history.map((entry) => ({
-            ...entry,
-            occurredAt: entry.occurredAt.toISOString(),
-          })),
-        };
+        const logs = await transaction
+          .select()
+          .from(workOrderLogs)
+          .where(eq(workOrderLogs.workOrderId, id))
+          .orderBy(workOrderLogs.createdAt, workOrderLogs.id);
+        const parts = await transaction
+          .select()
+          .from(workOrderParts)
+          .where(eq(workOrderParts.workOrderId, id))
+          .orderBy(workOrderParts.createdAt, workOrderParts.id);
+        const attachments = await transaction
+          .select()
+          .from(workOrderAttachments)
+          .where(eq(workOrderAttachments.workOrderId, id))
+          .orderBy(workOrderAttachments.createdAt, workOrderAttachments.id);
+        return { order, history, logs, parts, attachments };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
+
+    return {
+      ...workOrderRecord(order),
+      history: history.map((entry) => ({ ...entry, occurredAt: entry.occurredAt.toISOString() })),
+      logs: logs.map(workOrderEntryRecord),
+      parts: parts.map(workOrderEntryRecord),
+      attachments: await Promise.all(
+        attachments.map(async (attachment) =>
+          workOrderAttachmentRecord(
+            attachment,
+            await this.storage.downloadUrl(attachment.objectKey),
+          ),
+        ),
+      ),
+    };
   }
 }
 

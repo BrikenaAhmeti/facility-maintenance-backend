@@ -5,6 +5,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
   text,
@@ -18,6 +19,11 @@ export const workOrderPriority = pgEnum('work_order_priority', ['low', 'normal',
 export const workOrderStatus = pgEnum('work_order_status', workOrderStatuses);
 export const workOrderTeam = pgEnum('work_order_team', ['client', 'platform']);
 export const workOrderSource = pgEnum('work_order_source', ['manual', 'preventive']);
+export const workOrderAttachmentKind = pgEnum('work_order_attachment_kind', [
+  'before',
+  'after',
+  'report',
+]);
 export const workOrderAction = pgEnum('work_order_action', [
   'reported',
   'assigned',
@@ -89,6 +95,97 @@ export const workOrderStatusHistory = pgTable(
   },
   (table) => [index('status_history_work_order_idx').on(table.workOrderId, table.occurredAt)],
 );
+
+export const workOrderLogs = pgTable(
+  'work_order_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workOrderId: uuid('work_order_id')
+      .notNull()
+      .references(() => workOrders.id),
+    authorId: text('author_id').notNull(),
+    minutes: integer('minutes').notNull(),
+    note: text('note').notNull(),
+    createdAt: dateTime('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    check('work_order_logs_minutes_positive', sql`${table.minutes} > 0`),
+    index('work_order_logs_order_idx').on(table.workOrderId, table.createdAt),
+  ],
+);
+
+export const workOrderParts = pgTable(
+  'work_order_parts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workOrderId: uuid('work_order_id')
+      .notNull()
+      .references(() => workOrders.id),
+    authorId: text('author_id').notNull(),
+    name: text('name').notNull(),
+    quantity: integer('quantity').notNull(),
+    unitPrice: numeric('unit_price', { precision: 12, scale: 2, mode: 'number' }).notNull(),
+    createdAt: dateTime('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    check('work_order_parts_quantity_positive', sql`${table.quantity} > 0`),
+    check('work_order_parts_price_nonnegative', sql`${table.unitPrice} >= 0`),
+    index('work_order_parts_order_idx').on(table.workOrderId, table.createdAt),
+  ],
+);
+
+export const maxWorkOrderImageBytes = 5 * 1024 * 1024;
+
+export const workOrderAttachments = pgTable(
+  'work_order_attachments',
+  {
+    id: uuid('id').primaryKey(),
+    workOrderId: uuid('work_order_id')
+      .notNull()
+      .references(() => workOrders.id),
+    authorId: text('author_id').notNull(),
+    kind: workOrderAttachmentKind('kind').notNull(),
+    objectKey: text('object_key').notNull().unique(),
+    contentType: text('content_type').notNull(),
+    size: integer('size').notNull(),
+    createdAt: dateTime('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    check(
+      'work_order_attachments_size_limit',
+      sql`${table.size} between 1 and ${sql.raw(String(maxWorkOrderImageBytes))}`,
+    ),
+    index('work_order_attachments_order_idx').on(table.workOrderId, table.createdAt),
+  ],
+);
+
+export function workOrderEntryRecord<T extends { createdAt: Date }>({ createdAt, ...entry }: T) {
+  return { ...entry, createdAt: createdAt.toISOString() };
+}
+
+export function workOrderAttachmentRecord(
+  {
+    id,
+    workOrderId,
+    authorId,
+    kind,
+    contentType,
+    size,
+    createdAt,
+  }: typeof workOrderAttachments.$inferSelect,
+  downloadUrl: string,
+) {
+  return {
+    id,
+    workOrderId,
+    authorId,
+    kind,
+    contentType,
+    size,
+    createdAt: createdAt.toISOString(),
+    downloadUrl,
+  };
+}
 
 export const slaRules = pgTable(
   'sla_rules',

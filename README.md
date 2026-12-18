@@ -124,6 +124,21 @@ Assignment takes `assigneeId`, status updates take `status`, and cancellation re
 assignments. Redis scores refresh from current work orders when suggestions are requested.
 Reporting or reopening emits `WorkOrderOpened`. Marking work done or cancelling emits `WorkOrderClosed`.
 
+Assigned technicians can add time at `POST /api/v1/work-orders/:id/logs` with `minutes` and `note`
+and record parts at `POST /api/v1/work-orders/:id/parts` with `name`, `quantity` and `unitPrice`.
+Minutes and quantity are positive integers. Unit prices support up to two decimal places.
+
+`POST /api/v1/work-orders/:id/attachments` accepts multipart fields `file` and `kind`.
+Assigned technicians can upload `before` and `after` images. The reporter and client admin can
+upload `report` images. JPEG, PNG, GIF, WebP, AVIF and HEIC/HEIF files are limited to 5 MiB.
+The work order detail includes logs, parts and attachments. Attachment responses include URLs
+that expire after five minutes.
+
+Uploads use an existing private bucket. Set `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID` and
+`S3_SECRET_ACCESS_KEY` for Maintenance. `S3_REGION` defaults to `us-east-1`. The keys need read,
+write and delete access to the `work-orders/` prefix. Use an endpoint reachable by Maintenance
+and by clients opening the download links.
+
 ## GitHub Actions
 
 **Local Kubernetes Deploy** runs on pushes to `main` and can be started manually with a GHCR tag.

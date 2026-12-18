@@ -11,8 +11,9 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateBy,
 } from 'class-validator';
-import { workOrderPriority } from '../database/work-order-schema';
+import { workOrderAttachmentKind, workOrderPriority } from '../database/work-order-schema';
 import {
   technicianWorkOrderStatuses,
   workOrderStatuses,
@@ -125,4 +126,44 @@ export class CancelWorkOrderDto {
   @IsString()
   @Length(1, 1000)
   reason!: string;
+}
+
+export class AddWorkOrderLogDto {
+  @IsInt()
+  @Min(1)
+  @Max(2_147_483_647)
+  minutes!: number;
+
+  @Transform(trim)
+  @IsString()
+  @Length(1, 5000)
+  note!: string;
+}
+
+export class AddWorkOrderPartDto {
+  @Transform(trim)
+  @IsString()
+  @Length(1, 160)
+  name!: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(2_147_483_647)
+  quantity!: number;
+
+  @ValidateBy({
+    name: 'unitPrice',
+    validator: {
+      validate: (value: unknown) =>
+        typeof value === 'number' && /^\d{1,10}(?:\.\d{1,2})?$/.test(String(value)),
+      defaultMessage: () =>
+        'unitPrice must be nonnegative with up to ten integer and two decimal digits',
+    },
+  })
+  unitPrice!: number;
+}
+
+export class AddWorkOrderAttachmentDto {
+  @IsIn(workOrderAttachmentKind.enumValues)
+  kind!: (typeof workOrderAttachmentKind.enumValues)[number];
 }

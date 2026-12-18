@@ -13,8 +13,12 @@ import {
   Patch,
   Post,
   Query,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { maxWorkOrderImageBytes } from '../database/work-order-schema';
 import { CurrentUser, Roles, type AuthenticatedUser } from '../shared/auth-decorators';
 import { ChangeWorkOrderCommand } from './change-work-order';
 import { ReportWorkOrderCommand } from './report-work-order';
@@ -24,12 +28,21 @@ import {
   workOrderTechnicianRoles,
 } from './work-order-access';
 import {
+  AddWorkOrderAttachmentDto,
+  AddWorkOrderLogDto,
+  AddWorkOrderPartDto,
   AssignWorkOrderDto,
   CancelWorkOrderDto,
   ListWorkOrdersDto,
   ReportWorkOrderDto,
   UpdateWorkOrderStatusDto,
 } from './work-order-dto';
+import {
+  AddWorkOrderAttachmentCommand,
+  AddWorkOrderLogCommand,
+  AddWorkOrderPartCommand,
+  type WorkOrderImage,
+} from './work-order-entries';
 import {
   GetWorkOrderQuery,
   ListWorkOrdersQuery,
@@ -141,5 +154,41 @@ export class WorkOrderController {
     return this.commands.execute(
       new ChangeWorkOrderCommand(user, id, { type: 'cancelled', reason }),
     );
+  }
+
+  @Post(':id/logs')
+  @Roles(...workOrderTechnicianRoles)
+  logTime(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: AddWorkOrderLogDto,
+  ) {
+    return this.commands.execute(new AddWorkOrderLogCommand(user, id, input));
+  }
+
+  @Post(':id/parts')
+  @Roles(...workOrderTechnicianRoles)
+  addPart(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: AddWorkOrderPartDto,
+  ) {
+    return this.commands.execute(new AddWorkOrderPartCommand(user, id, input));
+  }
+
+  @Post(':id/attachments')
+  @Header('Cache-Control', 'no-store')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: maxWorkOrderImageBytes + 1, files: 1, fields: 1, fieldSize: 32 },
+    }),
+  )
+  attachImage(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() { kind }: AddWorkOrderAttachmentDto,
+    @UploadedFile() file?: WorkOrderImage,
+  ) {
+    return this.commands.execute(new AddWorkOrderAttachmentCommand(user, id, kind, file));
   }
 }
