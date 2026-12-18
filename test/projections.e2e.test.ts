@@ -1,5 +1,4 @@
 import { eq } from 'drizzle-orm';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -16,6 +15,7 @@ import { MaintenanceProjections } from '../src/projections/maintenance-projectio
 import { eventExchange, InvalidEventError, type EventEnvelope } from '../src/shared/event';
 import { RabbitMqClient } from '../src/shared/rabbitmq-client';
 import { RedisClient } from '../src/shared/redis-client';
+import { migrateTestDatabase } from './database-migrations';
 
 class TestMaintenanceConsumer extends MaintenanceConsumer {
   handle(event: EventEnvelope) {
@@ -79,7 +79,7 @@ test(
         await app.close();
       }
     });
-    await migrate(database, { migrationsFolder: 'migrations' });
+    await migrateTestDatabase(database);
 
     await context.test(
       'keeps newer placement, category and removal across redelivery',

@@ -10,6 +10,7 @@ import { STATUS_CODES } from 'node:http';
 import { correlationContext, correlationIdHeader, requestCorrelationId } from './request-context';
 
 type ExceptionBody = {
+  code?: unknown;
   error?: unknown;
   message?: unknown;
   details?: unknown;
@@ -57,6 +58,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     response.setHeader(correlationIdHeader, correlationId);
     response.status(statusCode).json({
       statusCode,
+      ...(typeof body?.code === 'string' ? { code: body.code } : {}),
       error: typeof body?.error === 'string' ? body.error : statusName,
       message: typeof message === 'string' ? message : statusName,
       details: body?.details ?? (Array.isArray(message) ? message : null),

@@ -8,6 +8,13 @@
       "when": 1797609709183,
       "tag": "0000_maintenance-projections",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797624082594,
+      "tag": "0001_work-orders",
+      "breakpoints": true
     }
   ]
 }
