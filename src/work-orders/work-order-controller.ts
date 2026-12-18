@@ -2,20 +2,47 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Get,
   Header,
   Headers,
+  HttpCode,
   HttpException,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
   Post,
+  Query,
 } from '@nestjs/common';
-import { CommandBus } from '@nestjs/cqrs';
+import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { CurrentUser, Roles, type AuthenticatedUser } from '../shared/auth-decorators';
-import { ReportWorkOrderCommand, workOrderReporterRoles } from './report-work-order';
-import { ReportWorkOrderDto } from './work-order-dto';
+import { ChangeWorkOrderCommand } from './change-work-order';
+import { ReportWorkOrderCommand } from './report-work-order';
+import {
+  workOrderAssignmentRoles,
+  workOrderRoles,
+  workOrderTechnicianRoles,
+} from './work-order-access';
+import {
+  AssignWorkOrderDto,
+  CancelWorkOrderDto,
+  ListWorkOrdersDto,
+  ReportWorkOrderDto,
+  UpdateWorkOrderStatusDto,
+} from './work-order-dto';
+import {
+  GetWorkOrderQuery,
+  ListWorkOrdersQuery,
+  SuggestTechniciansQuery,
+} from './work-order-queries';
 
 @Controller('work-orders')
-@Roles(...workOrderReporterRoles)
+@Roles(...workOrderRoles)
 export class WorkOrderController {
-  constructor(private readonly commands: CommandBus) {}
+  constructor(
+    private readonly commands: CommandBus,
+    private readonly queries: QueryBus,
+  ) {}
 
   @Post()
   @Header('Cache-Control', 'no-store')
@@ -37,5 +64,82 @@ export class WorkOrderController {
     );
     if (status !== 201) throw new HttpException(body, status);
     return body;
+  }
+
+  @Get()
+  @Header('Cache-Control', 'no-store')
+  list(@CurrentUser() user: AuthenticatedUser, @Query() filters: ListWorkOrdersDto) {
+    return this.queries.execute(new ListWorkOrdersQuery(user, filters));
+  }
+
+  @Get(':id')
+  @Header('Cache-Control', 'no-store')
+  get(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.queries.execute(new GetWorkOrderQuery(user, id));
+  }
+
+  @Patch(':id/assignment')
+  @Roles(...workOrderAssignmentRoles)
+  assign(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() { assigneeId }: AssignWorkOrderDto,
+  ) {
+    return this.commands.execute(
+      new ChangeWorkOrderCommand(user, id, { type: 'assigned', assigneeId }),
+    );
+  }
+
+  @Get(':id/suggested-technicians')
+  @Roles(...workOrderAssignmentRoles)
+  @Header('Cache-Control', 'no-store')
+  suggestTechnicians(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.queries.execute(new SuggestTechniciansQuery(user, id));
+  }
+
+  @Post(':id/acknowledge')
+  @Roles(...workOrderTechnicianRoles)
+  @HttpCode(HttpStatus.OK)
+  acknowledge(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.commands.execute(new ChangeWorkOrderCommand(user, id, { type: 'acknowledged' }));
+  }
+
+  @Patch(':id/status')
+  @Roles(...workOrderTechnicianRoles)
+  updateStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() { status }: UpdateWorkOrderStatusDto,
+  ) {
+    return this.commands.execute(
+      new ChangeWorkOrderCommand(user, id, { type: 'status_changed', status }),
+    );
+  }
+
+  @Post(':id/confirm')
+  @HttpCode(HttpStatus.OK)
+  confirm(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.commands.execute(new ChangeWorkOrderCommand(user, id, { type: 'confirmed' }));
+  }
+
+  @Post(':id/reopen')
+  @HttpCode(HttpStatus.OK)
+  reopen(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.commands.execute(new ChangeWorkOrderCommand(user, id, { type: 'reopened' }));
+  }
+
+  @Post(':id/cancel')
+  @HttpCode(HttpStatus.OK)
+  cancel(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() { reason }: CancelWorkOrderDto,
+  ) {
+    return this.commands.execute(
+      new ChangeWorkOrderCommand(user, id, { type: 'cancelled', reason }),
+    );
   }
 }

@@ -13,6 +13,16 @@ export const workOrderStatuses = [
 
 export type WorkOrderStatus = (typeof workOrderStatuses)[number];
 
+export const openWorkOrderStatuses: WorkOrderStatus[] = [
+  'reported',
+  'assigned',
+  'in_progress',
+  'waiting_parts',
+  'reopened',
+];
+
+export const technicianWorkOrderStatuses = ['in_progress', 'waiting_parts', 'done'] as const;
+
 const transitions: Record<WorkOrderStatus, readonly WorkOrderStatus[]> = {
   reported: ['assigned', 'cancelled'],
   assigned: ['in_progress', 'cancelled'],
@@ -26,10 +36,11 @@ const transitions: Record<WorkOrderStatus, readonly WorkOrderStatus[]> = {
 
 export function transitionWorkOrder(from: WorkOrderStatus, to: WorkOrderStatus): WorkOrderStatus {
   if (!transitions[from].includes(to)) {
-    throw new ConflictException({
-      code: 'WORK_ORDER_INVALID_TRANSITION',
-      message: `A work order cannot go from ${from} to ${to}`,
-    });
+    throw invalidWorkOrderTransition(`A work order cannot go from ${from} to ${to}`);
   }
   return to;
+}
+
+export function invalidWorkOrderTransition(message: string) {
+  return new ConflictException({ code: 'WORK_ORDER_INVALID_TRANSITION', message });
 }

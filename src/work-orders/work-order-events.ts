@@ -5,9 +5,43 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { eq, lte } from 'drizzle-orm';
-import { Database } from '../database/database';
-import { workOrderEvents, workOrderReceipts } from '../database/work-order-schema';
+import { Database, type DatabaseTransaction } from '../database/database';
+import {
+  workOrderEvents,
+  workOrderReceipts,
+  type WorkOrderRecord,
+} from '../database/work-order-schema';
 import { EventPublisher } from '../shared/event-publisher';
+import { openWorkOrderStatuses, type WorkOrderStatus } from './work-order-status';
+
+type PendingWorkOrderEvent = typeof workOrderEvents.$inferInsert;
+
+export function queueWorkOrderEvents(
+  transaction: DatabaseTransaction,
+  { id: workOrderId, ...order }: WorkOrderRecord,
+  type: NonNullable<PendingWorkOrderEvent['type']>,
+  fromStatus: WorkOrderStatus | null,
+  occurredAt: Date,
+  reason?: string,
+) {
+  const data = {
+    workOrderId,
+    ...order,
+    ...(fromStatus && { fromStatus }),
+    ...(reason && { reason }),
+  };
+  const events: PendingWorkOrderEvent[] = [{ type, occurredAt, data }];
+  const wasOpen = fromStatus !== null && openWorkOrderStatuses.includes(fromStatus);
+  const isOpen = openWorkOrderStatuses.includes(order.status);
+  if (wasOpen !== isOpen) {
+    events.push({
+      type: isOpen ? 'WorkOrderOpened' : 'WorkOrderClosed',
+      occurredAt,
+      data: { workOrderId, clientId: order.clientId, nodeId: order.nodeId },
+    });
+  }
+  return transaction.insert(workOrderEvents).values(events);
+}
 
 @Injectable()
 export class WorkOrderEvents implements OnApplicationBootstrap, OnModuleDestroy {
@@ -56,13 +90,13 @@ export class WorkOrderEvents implements OnApplicationBootstrap, OnModuleDestroy 
       const [event] = await transaction
         .select()
         .from(workOrderEvents)
-        .orderBy(workOrderEvents.occurredAt)
+        .orderBy(workOrderEvents.sequence)
         .limit(1)
-        .for('update', { skipLocked: true });
+        .for('update');
       if (!event) return false;
 
       await this.publisher.publish({
-        type: 'WorkOrderCreated',
+        type: event.type,
         version: 1,
         eventId: event.eventId,
         occurredAt: event.occurredAt.toISOString(),

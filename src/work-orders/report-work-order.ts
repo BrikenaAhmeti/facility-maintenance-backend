@@ -2,47 +2,24 @@ import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Command, CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
 import { and, eq, gt, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
-import { Database } from '../database/database';
+import { Database, type DatabaseTransaction } from '../database/database';
 import { clientModeProjections, itemProjections } from '../database/maintenance-schema';
 import {
   slaRules,
   workOrderCounters,
-  workOrderEvents,
+  workOrderRecord,
   workOrderReceipts,
   workOrders,
   workOrderStatusHistory,
-  type WorkOrderRecord,
   type WorkOrderReport,
 } from '../database/work-order-schema';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
 import { RedisClient } from '../shared/redis-client';
+import { canReportItem } from './work-order-access';
 import type { ReportWorkOrderDto } from './work-order-dto';
-
-const platformRoles = ['platform_admin', 'dispatcher', 'our_technician'];
-const clientRolesWithFullAccess = ['client_admin', 'client_technician'];
-export const workOrderReporterRoles = [
-  ...platformRoles,
-  ...clientRolesWithFullAccess,
-  'client_user',
-];
+import { queueWorkOrderEvents } from './work-order-events';
 
 const hourMs = 60 * 60_000;
-type Transaction = Parameters<Parameters<Database['client']['transaction']>[0]>[0];
-
-function canReportItem(user: AuthenticatedUser, clientId: string, unitId: string | null) {
-  if (platformRoles.some((role) => user.roles.includes(role))) return true;
-  if (user.orgId !== clientId) return false;
-  if (clientRolesWithFullAccess.some((role) => user.roles.includes(role))) return true;
-
-  return (
-    user.roles.includes('client_user') &&
-    (unitId === null ||
-      (Array.isArray(user.unitIds) &&
-        user.unitIds.some(
-          (id: unknown) => typeof id === 'string' && id.toLowerCase() === unitId.toLowerCase(),
-        )))
-  );
-}
 
 export class ReportWorkOrderCommand extends Command<WorkOrderReport> {
   constructor(
@@ -101,7 +78,7 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
   }
 
   private async report(
-    transaction: Transaction,
+    transaction: DatabaseTransaction,
     { user, input }: ReportWorkOrderCommand,
     now: Date,
   ): Promise<WorkOrderReport> {
@@ -165,22 +142,14 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
       })
       .returning();
 
-    const body: WorkOrderRecord = {
-      ...order,
-      dueAt: order.dueAt.toISOString(),
-      acknowledgedAt: order.acknowledgedAt?.toISOString() ?? null,
-      createdAt: order.createdAt.toISOString(),
-    };
-    const { id, ...data } = body;
+    const body = workOrderRecord(order);
     await transaction.insert(workOrderStatusHistory).values({
-      workOrderId: id,
+      workOrderId: order.id,
       toStatus: order.status,
       actorId: user.sub,
       occurredAt: now,
     });
-    await transaction
-      .insert(workOrderEvents)
-      .values({ occurredAt: now, data: { workOrderId: id, ...data } });
+    await queueWorkOrderEvents(transaction, body, 'WorkOrderCreated', null, now);
 
     return { status: 201, body };
   }

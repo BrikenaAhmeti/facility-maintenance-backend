@@ -16,7 +16,7 @@ import {
   type WorkOrderRecord,
 } from '../src/database/work-order-schema';
 import { createApp } from '../src/main';
-import { decodeEvent, eventExchange } from '../src/shared/event';
+import { decodeEvent, eventExchange, isRecord, type EventEnvelope } from '../src/shared/event';
 import { RabbitMqClient } from '../src/shared/rabbitmq-client';
 import { RedisClient } from '../src/shared/redis-client';
 import { migrateTestDatabase } from './database-migrations';
@@ -209,20 +209,25 @@ test(
     });
 
     const deadline = Date.now() + 8_000;
-    let delivery = await channel.get(queue, { noAck: true });
-    while (!delivery) {
+    const published: EventEnvelope[] = [];
+    while (true) {
       assert.ok(Date.now() < deadline, 'Timed out waiting for WorkOrderCreated');
-      await delay(50);
-      delivery = await channel.get(queue, { noAck: true });
+      const delivery = await channel.get(queue, { noAck: true });
+      if (delivery) {
+        const event = decodeEvent(delivery.content);
+        if (isRecord(event.data) && event.data.workOrderId === order.id) published.push(event);
+      } else {
+        if (published.length) break;
+        await delay(50);
+      }
     }
-    assert.partialDeepStrictEqual(decodeEvent(delivery.content), {
+    assert.equal(published.length, 1);
+    assert.partialDeepStrictEqual(published[0], {
       type: 'WorkOrderCreated',
       version: 1,
       producer: 'maintenance',
       data: { workOrderId: order.id, number: order.number },
     });
-    assert.equal((await channel.checkQueue(queue)).messageCount, 0);
-
     for (const [itemId, status, code] of [
       [itemIds.restricted, 404, 'ITEM_NOT_FOUND'],
       [itemIds.common, 404, 'ITEM_NOT_FOUND'],

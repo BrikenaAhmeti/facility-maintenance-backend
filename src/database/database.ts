@@ -25,3 +25,5 @@ export class Database implements OnModuleDestroy {
     await this.pool.end();
   }
 }
+
+export type DatabaseTransaction = Parameters<Parameters<Database['client']['transaction']>[0]>[0];

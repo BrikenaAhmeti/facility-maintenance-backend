@@ -112,6 +112,18 @@ Run `npm run migrate` followed by `npm run seed` with `DATABASE_URL` pointing to
 database before starting Maintenance. Once its consumer is running, use `npm run events:replay`
 in Identity and Property to populate the local copies from existing data.
 
+## Work orders
+
+`GET /api/v1/work-orders` accepts `status`, `priority`, `category`, `assigneeId`, `nodeId`,
+`from`, `to`, `search`, `sortBy`, `sortOrder`, `page` and `pageSize`. The date range filters
+creation time and includes the whole UTC day when `to` is a date. The default order is newest
+first. `GET /api/v1/work-orders/:id` includes the work order's history.
+
+Assignment takes `assigneeId`, status updates take `status`, and cancellation requires a nonempty
+`reason`. Suggestions return eligible technicians with a matching skill, ordered by open
+assignments. Redis scores refresh from current work orders when suggestions are requested.
+Reporting or reopening emits `WorkOrderOpened`. Marking work done or cancelling emits `WorkOrderClosed`.
+
 ## GitHub Actions
 
 **Local Kubernetes Deploy** runs on pushes to `main` and can be started manually with a GHCR tag.

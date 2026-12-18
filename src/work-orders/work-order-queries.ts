@@ -1,0 +1,249 @@
+import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { Query, QueryHandler, type IQueryHandler } from '@nestjs/cqrs';
+import {
+  and,
+  arrayContains,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  lt,
+  lte,
+  or,
+} from 'drizzle-orm';
+import { Database } from '../database/database';
+import { technicianProjections } from '../database/maintenance-schema';
+import {
+  workOrderRecord,
+  workOrders,
+  workOrderStatusHistory,
+  type WorkOrderRecord,
+} from '../database/work-order-schema';
+import type { AuthenticatedUser } from '../shared/auth-decorators';
+import { RedisClient } from '../shared/redis-client';
+import {
+  assignmentTeam,
+  eligibleTechnicians,
+  requireWorkOrder,
+  workOrderScope,
+} from './work-order-access';
+import type { ListWorkOrdersDto } from './work-order-dto';
+import { openWorkOrderStatuses } from './work-order-status';
+
+type WorkOrderPage = {
+  data: WorkOrderRecord[];
+  meta: { page: number; pageSize: number; total: number; totalPages: number };
+};
+
+type WorkOrderHistoryEntry = Omit<
+  typeof workOrderStatusHistory.$inferSelect,
+  'sequence' | 'occurredAt'
+> & {
+  occurredAt: string;
+};
+
+type SuggestedTechnician = Pick<
+  typeof technicianProjections.$inferSelect,
+  'userId' | 'orgId' | 'role' | 'skills'
+> & {
+  openJobs: number;
+};
+
+function workOrderFilters(user: AuthenticatedUser, filters: ListWorkOrdersDto) {
+  const { status, priority, category, assigneeId, nodeId, search, from, to } = filters;
+  const start = from ? new Date(from) : undefined;
+  const end = to ? new Date(to) : undefined;
+  const endOfDay = to?.length === 10;
+  if (end && endOfDay) end.setUTCDate(end.getUTCDate() + 1);
+  if (start && end && (endOfDay ? start >= end : start > end)) {
+    throw new BadRequestException({
+      code: 'WORK_ORDER_INVALID_DATE_RANGE',
+      message: 'from must be on or before to',
+    });
+  }
+  const pattern = search ? `%${search.replace(/[\\%_]/g, '\\$&')}%` : undefined;
+  return and(
+    workOrderScope(user),
+    status ? eq(workOrders.status, status) : undefined,
+    priority ? eq(workOrders.priority, priority) : undefined,
+    category ? eq(workOrders.category, category) : undefined,
+    assigneeId ? eq(workOrders.assigneeId, assigneeId) : undefined,
+    nodeId ? eq(workOrders.nodeId, nodeId) : undefined,
+    start ? gte(workOrders.createdAt, start) : undefined,
+    end ? (endOfDay ? lt(workOrders.createdAt, end) : lte(workOrders.createdAt, end)) : undefined,
+    pattern
+      ? or(
+          ilike(workOrders.number, pattern),
+          ilike(workOrders.title, pattern),
+          ilike(workOrders.description, pattern),
+        )
+      : undefined,
+  );
+}
+
+export class ListWorkOrdersQuery extends Query<WorkOrderPage> {
+  constructor(
+    readonly user: AuthenticatedUser,
+    readonly filters: ListWorkOrdersDto,
+  ) {
+    super();
+  }
+}
+
+@QueryHandler(ListWorkOrdersQuery)
+export class ListWorkOrdersHandler implements IQueryHandler<ListWorkOrdersQuery> {
+  constructor(private readonly database: Database) {}
+
+  execute({ user, filters }: ListWorkOrdersQuery) {
+    const where = workOrderFilters(user, filters);
+    const { page, pageSize, sortBy, sortOrder } = filters;
+    const sort = sortOrder === 'asc' ? asc : desc;
+    return this.database.client.transaction(
+      async (transaction) => {
+        const [{ total }] = await transaction
+          .select({ total: count() })
+          .from(workOrders)
+          .where(where);
+        const orders = await transaction
+          .select()
+          .from(workOrders)
+          .where(where)
+          .orderBy(sort(workOrders[sortBy]), sort(workOrders.id))
+          .limit(pageSize)
+          .offset((page - 1) * pageSize);
+        return {
+          data: orders.map(workOrderRecord),
+          meta: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
+        };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+  }
+}
+
+export class GetWorkOrderQuery extends Query<
+  WorkOrderRecord & { history: WorkOrderHistoryEntry[] }
+> {
+  constructor(
+    readonly user: AuthenticatedUser,
+    readonly id: string,
+  ) {
+    super();
+  }
+}
+
+@QueryHandler(GetWorkOrderQuery)
+export class GetWorkOrderHandler implements IQueryHandler<GetWorkOrderQuery> {
+  constructor(private readonly database: Database) {}
+
+  execute({ user, id }: GetWorkOrderQuery) {
+    return this.database.client.transaction(
+      async (transaction) => {
+        const order = await requireWorkOrder(transaction, user, id);
+        const history = await transaction
+          .select({
+            id: workOrderStatusHistory.id,
+            workOrderId: workOrderStatusHistory.workOrderId,
+            fromStatus: workOrderStatusHistory.fromStatus,
+            toStatus: workOrderStatusHistory.toStatus,
+            action: workOrderStatusHistory.action,
+            actorId: workOrderStatusHistory.actorId,
+            assigneeId: workOrderStatusHistory.assigneeId,
+            reason: workOrderStatusHistory.reason,
+            occurredAt: workOrderStatusHistory.occurredAt,
+          })
+          .from(workOrderStatusHistory)
+          .where(eq(workOrderStatusHistory.workOrderId, id))
+          .orderBy(workOrderStatusHistory.sequence);
+        return {
+          ...workOrderRecord(order),
+          history: history.map((entry) => ({
+            ...entry,
+            occurredAt: entry.occurredAt.toISOString(),
+          })),
+        };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+  }
+}
+
+export class SuggestTechniciansQuery extends Query<SuggestedTechnician[]> {
+  constructor(
+    readonly user: AuthenticatedUser,
+    readonly id: string,
+  ) {
+    super();
+  }
+}
+
+@QueryHandler(SuggestTechniciansQuery)
+export class SuggestTechniciansHandler implements IQueryHandler<SuggestTechniciansQuery> {
+  constructor(
+    private readonly database: Database,
+    private readonly redis: RedisClient,
+  ) {}
+
+  async execute({ user, id }: SuggestTechniciansQuery) {
+    const { key, technicians } = await this.database.client.transaction(
+      async (transaction) => {
+        const { clientId, category } = await requireWorkOrder(transaction, user, id);
+        const team = await assignmentTeam(transaction, user, clientId);
+        const technicians = await transaction
+          .select({
+            userId: technicianProjections.userId,
+            orgId: technicianProjections.orgId,
+            role: technicianProjections.role,
+            skills: technicianProjections.skills,
+            openJobs: count(workOrders.id),
+          })
+          .from(technicianProjections)
+          .leftJoin(
+            workOrders,
+            and(
+              eq(workOrders.assigneeId, technicianProjections.userId),
+              inArray(workOrders.status, openWorkOrderStatuses),
+            ),
+          )
+          .where(
+            and(
+              eligibleTechnicians(team, clientId),
+              arrayContains(technicianProjections.skills, [category]),
+            ),
+          )
+          .groupBy(technicianProjections.userId);
+        const scope = team === 'platform' ? 'platform' : `client:${encodeURIComponent(clientId)}`;
+        return {
+          key: `work-orders:open-jobs:${scope}:${encodeURIComponent(category)}`,
+          technicians,
+        };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+    if (!technicians.length) return [];
+
+    const workload = this.redis.multi().del(key);
+    for (let offset = 0; offset < technicians.length; offset += 500) {
+      workload.zadd(
+        key,
+        ...technicians
+          .slice(offset, offset + 500)
+          .flatMap(({ openJobs, userId }) => [openJobs, userId]),
+      );
+    }
+    const result = await workload
+      .expire(key, 60)
+      .zrange(key, 0, -1)
+      .exec()
+      .catch(() => null);
+    if (!result || result.some(([error]) => error)) {
+      throw new ServiceUnavailableException('Technician workload is unavailable');
+    }
+    const ids = result.at(-1)?.[1] as string[];
+    const byId = new Map(technicians.map((technician) => [technician.userId, technician]));
+    return ids.map((id) => byId.get(id)).filter((technician) => technician !== undefined);
+  }
+}

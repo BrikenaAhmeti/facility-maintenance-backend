@@ -15,6 +15,13 @@
       "when": 1797624082594,
       "tag": "0001_work-orders",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797629367372,
+      "tag": "0002_work-order-lifecycle",
+      "breakpoints": true
     }
   ]
 }

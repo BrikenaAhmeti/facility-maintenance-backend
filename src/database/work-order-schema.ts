@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigserial,
   check,
   index,
   integer,
@@ -17,6 +18,26 @@ export const workOrderPriority = pgEnum('work_order_priority', ['low', 'normal',
 export const workOrderStatus = pgEnum('work_order_status', workOrderStatuses);
 export const workOrderTeam = pgEnum('work_order_team', ['client', 'platform']);
 export const workOrderSource = pgEnum('work_order_source', ['manual', 'preventive']);
+export const workOrderAction = pgEnum('work_order_action', [
+  'reported',
+  'assigned',
+  'acknowledged',
+  'status_changed',
+  'confirmed',
+  'reopened',
+  'cancelled',
+]);
+export const workOrderEventType = pgEnum('work_order_event_type', [
+  'WorkOrderCreated',
+  'WorkOrderAssigned',
+  'WorkOrderAcknowledged',
+  'WorkOrderStatusChanged',
+  'WorkOrderConfirmed',
+  'WorkOrderReopened',
+  'WorkOrderCancelled',
+  'WorkOrderOpened',
+  'WorkOrderClosed',
+]);
 
 function dateTime(name: string) {
   return timestamp(name, { withTimezone: true });
@@ -44,19 +65,26 @@ export const workOrders = pgTable(
     source: workOrderSource('source').notNull(),
     createdAt: dateTime('created_at').defaultNow().notNull(),
   },
-  (table) => [index('work_orders_client_status_idx').on(table.clientId, table.status)],
+  (table) => [
+    index('work_orders_client_status_idx').on(table.clientId, table.status),
+    index('work_orders_assignee_status_idx').on(table.assigneeId, table.status),
+  ],
 );
 
 export const workOrderStatusHistory = pgTable(
   'status_history',
   {
     id: uuid('id').defaultRandom().primaryKey(),
+    sequence: bigserial('sequence', { mode: 'number' }).notNull(),
     workOrderId: uuid('work_order_id')
       .notNull()
       .references(() => workOrders.id),
     fromStatus: workOrderStatus('from_status'),
     toStatus: workOrderStatus('to_status').notNull(),
+    action: workOrderAction('action').default('reported').notNull(),
     actorId: text('actor_id').notNull(),
+    assigneeId: text('assignee_id'),
+    reason: text('reason'),
     occurredAt: dateTime('occurred_at').notNull(),
   },
   (table) => [index('status_history_work_order_idx').on(table.workOrderId, table.occurredAt)],
@@ -76,13 +104,22 @@ export const workOrderCounters = pgTable('work_order_counters', {
   lastNumber: integer('last_number').notNull(),
 });
 
-type WorkOrder = typeof workOrders.$inferSelect;
+export type WorkOrder = typeof workOrders.$inferSelect;
 
 export type WorkOrderRecord = Omit<WorkOrder, 'dueAt' | 'acknowledgedAt' | 'createdAt'> & {
   dueAt: string;
   acknowledgedAt: string | null;
   createdAt: string;
 };
+
+export function workOrderRecord(order: WorkOrder): WorkOrderRecord {
+  return {
+    ...order,
+    dueAt: order.dueAt.toISOString(),
+    acknowledgedAt: order.acknowledgedAt?.toISOString() ?? null,
+    createdAt: order.createdAt.toISOString(),
+  };
+}
 
 export type WorkOrderReport =
   | { status: 201; body: WorkOrderRecord }
@@ -98,8 +135,16 @@ export const workOrderReceipts = pgTable(
   (table) => [index('work_order_receipts_expires_idx').on(table.expiresAt)],
 );
 
+type WorkOrderEventIds = { workOrderId: string; clientId: string; nodeId: string };
+type WorkOrderEventData =
+  | WorkOrderEventIds
+  | (Omit<WorkOrderRecord, 'id'> &
+      WorkOrderEventIds & { fromStatus?: WorkOrder['status']; reason?: string });
+
 export const workOrderEvents = pgTable('work_order_events', {
   eventId: uuid('event_id').defaultRandom().primaryKey(),
+  sequence: bigserial('sequence', { mode: 'number' }).notNull().unique(),
+  type: workOrderEventType('type').default('WorkOrderCreated').notNull(),
   occurredAt: dateTime('occurred_at').notNull(),
-  data: jsonb('data').$type<Omit<WorkOrderRecord, 'id'> & { workOrderId: string }>().notNull(),
+  data: jsonb('data').$type<WorkOrderEventData>().notNull(),
 });
