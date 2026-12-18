@@ -108,6 +108,10 @@ those snapshots.
 
 RabbitMQ handles the retry delay and delivery limit on the service's quorum queue. [RabbitMQ quorum queues](https://www.rabbitmq.com/docs/quorum-queues)
 
+Run `npm run migrate` with `DATABASE_URL` pointing to the Maintenance database before starting
+Maintenance. Once its consumer is running, use `npm run events:replay` in Identity and Property
+to populate the local copies from existing data.
+
 ## GitHub Actions
 
 **Local Kubernetes Deploy** runs on pushes to `main` and can be started manually with a GHCR tag.
