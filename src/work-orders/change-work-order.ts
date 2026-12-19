@@ -27,7 +27,7 @@ type WorkOrderChange =
   | { type: 'acknowledged' }
   | { type: 'status_changed'; status: UpdateWorkOrderStatusDto['status'] }
   | { type: 'confirmed' }
-  | { type: 'reopened' }
+  | { type: 'reopened'; reason: string }
   | { type: 'cancelled'; reason: string };
 
 const changeEvents = {
@@ -60,19 +60,20 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
       const fields = await this.change(transaction, user, order, change, now);
       if (!fields) return workOrderRecord(order);
 
+      const reason = 'reason' in change ? change.reason : undefined;
+      const previousAssigneeId = change.type === 'reopened' ? order.assigneeId : undefined;
       const [saved] = await transaction
         .update(workOrders)
         .set(fields)
         .where(eq(workOrders.id, id))
         .returning();
-      const reason = change.type === 'cancelled' ? change.reason : undefined;
       await transaction.insert(workOrderStatusHistory).values({
         workOrderId: id,
         fromStatus: order.status,
         toStatus: saved.status,
         action: change.type,
         actorId: user.sub,
-        assigneeId: saved.assigneeId,
+        assigneeId: previousAssigneeId === undefined ? saved.assigneeId : previousAssigneeId,
         reason,
         occurredAt: now,
       });
@@ -83,7 +84,7 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
         changeEvents[change.type],
         order.status,
         now,
-        reason,
+        { reason, previousAssigneeId },
       );
       return response;
     });
@@ -109,7 +110,7 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
           .where(
             and(
               eq(technicianProjections.userId, change.assigneeId),
-              eligibleTechnicians(team, order.clientId),
+              eligibleTechnicians(team, order.clientId, order.category),
             ),
           )
           .for('share');

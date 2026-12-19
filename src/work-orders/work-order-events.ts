@@ -22,13 +22,13 @@ export function queueWorkOrderEvents(
   type: NonNullable<PendingWorkOrderEvent['type']>,
   fromStatus: WorkOrderStatus | null,
   occurredAt: Date,
-  reason?: string,
+  details?: { reason?: string; previousAssigneeId?: string | null },
 ) {
   const data = {
     workOrderId,
     ...order,
     ...(fromStatus && { fromStatus }),
-    ...(reason && { reason }),
+    ...details,
   };
   const events: PendingWorkOrderEvent[] = [{ type, occurredAt, data }];
   const wasOpen = fromStatus !== null && openWorkOrderStatuses.includes(fromStatus);

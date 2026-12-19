@@ -94,7 +94,11 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
       .leftJoin(slaRules, eq(slaRules.priority, priority))
       .where(eq(itemProjections.itemId, itemId));
     const item = entry?.item;
-    if (!item?.category || item.archived || !canReportItem(user, item.clientId, item.unitId)) {
+    if (
+      !item?.category ||
+      item.archived ||
+      !canReportItem(user, item.clientId, item.unitId, entry.mode)
+    ) {
       return { status: 404, body: { code: 'ITEM_NOT_FOUND', message: 'Item not found' } };
     }
     if (!item.covered) {

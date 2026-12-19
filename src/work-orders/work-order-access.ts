@@ -1,18 +1,24 @@
 import { ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { and, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, arrayContains, eq, isNull, or, sql } from 'drizzle-orm';
 import type { DatabaseTransaction } from '../database/database';
 import { clientModeProjections, technicianProjections } from '../database/maintenance-schema';
 import { workOrders, type WorkOrder } from '../database/work-order-schema';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
 
-const platformRoles = ['platform_admin', 'dispatcher', 'our_technician'];
+const assistedReportingRoles = ['platform_admin', 'dispatcher'];
+const platformRoles = [...assistedReportingRoles, 'our_technician'];
 const clientRolesWithFullAccess = ['client_admin', 'client_technician'];
 export const workOrderRoles = [...platformRoles, ...clientRolesWithFullAccess, 'client_user'];
 export const workOrderAssignmentRoles = ['dispatcher', 'client_admin'];
 export const workOrderTechnicianRoles = ['our_technician', 'client_technician'];
 
-export function canReportItem(user: AuthenticatedUser, clientId: string, unitId: string | null) {
-  if (platformRoles.some((role) => user.roles.includes(role))) return true;
+export function canReportItem(
+  user: AuthenticatedUser,
+  clientId: string,
+  unitId: string | null,
+  mode: (typeof clientModeProjections.$inferSelect)['maintenanceMode'] | null,
+) {
+  if (assistedReportingRoles.some((role) => user.roles.includes(role))) return mode === 'managed';
   if (user.orgId !== clientId) return false;
   if (clientRolesWithFullAccess.some((role) => user.roles.includes(role))) return true;
 
@@ -91,13 +97,14 @@ export async function assignmentTeam(
   throw new ForbiddenException('Technician assignment is forbidden for this work order');
 }
 
-export function eligibleTechnicians(team: WorkOrder['team'], clientId: string) {
+export function eligibleTechnicians(team: WorkOrder['team'], clientId: string, category: string) {
   return and(
     eq(technicianProjections.active, true),
     eq(technicianProjections.role, team === 'platform' ? 'our_technician' : 'client_technician'),
     team === 'platform'
       ? isNull(technicianProjections.orgId)
       : eq(technicianProjections.orgId, clientId),
+    arrayContains(technicianProjections.skills, [category]),
   );
 }
 

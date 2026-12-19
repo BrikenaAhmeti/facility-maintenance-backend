@@ -9,6 +9,8 @@ const allowed = new Set([
   'assigned:in_progress',
   'assigned:cancelled',
   'in_progress:waiting_parts',
+  'in_progress:done',
+  'waiting_parts:in_progress',
   'waiting_parts:done',
   'done:confirmed',
   'done:reopened',

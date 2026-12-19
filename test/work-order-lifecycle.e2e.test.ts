@@ -128,12 +128,21 @@ test(
     const clientTech = await sign('client_technician', self);
     const inactiveId = randomUUID();
     const unskilledId = randomUUID();
-    technicianIds.push(firstTech.id, secondTech.id, clientTech.id, inactiveId, unskilledId);
+    const otherClientTechId = randomUUID();
+    technicianIds.push(
+      firstTech.id,
+      secondTech.id,
+      clientTech.id,
+      inactiveId,
+      unskilledId,
+      otherClientTechId,
+    );
     const technician = { ...event, role: 'our_technician' as const, skills: [skill], active: true };
     await database.insert(technicianProjections).values([
       { ...technician, userId: firstTech.id },
       { ...technician, userId: secondTech.id },
       { ...technician, userId: clientTech.id, orgId: self, role: 'client_technician' },
+      { ...technician, userId: otherClientTechId, orgId: managed, role: 'client_technician' },
       { ...technician, userId: inactiveId, active: false },
       { ...technician, userId: unskilledId, skills: ['plumbing'] },
     ]);
@@ -179,20 +188,30 @@ test(
       return value as T;
     }
 
-    async function report(actor: Actor, itemId: string, title: string, priority = 'normal') {
+    function submitReport<T = unknown>(
+      actor: Actor,
+      itemId: string,
+      title: string,
+      status: number,
+      priority = 'normal',
+    ) {
       const key = randomUUID();
       const digest = createHash('sha256')
         .update(JSON.stringify([actor.id, actor.orgId, key]))
         .digest('hex');
       receiptKeys.push(`work-orders:report:${digest}`);
-      const order = await request<WorkOrderRecord>(
+      return request<T>(
         actor,
         '',
         'POST',
-        201,
+        status,
         { itemId, title, priority, description: 'Test report' },
         key,
       );
+    }
+
+    async function report(actor: Actor, itemId: string, title: string, priority = 'normal') {
+      const order = await submitReport<WorkOrderRecord>(actor, itemId, title, 201, priority);
       orderIds.push(order.id);
       return order;
     }
@@ -203,9 +222,12 @@ test(
     const path = `/${order.id}`;
     const assignedPath = `${path}/assignment`;
     const suggestedPath = `${path}/suggested-technicians`;
+    const reopenPath = `${path}/reopen`;
 
     await request(resident, path, 'GET', 404);
     await request(selfAdmin, path, 'GET', 404);
+    await request(selfAdmin, suggestedPath, 'GET', 404);
+    await request(selfAdmin, assignedPath, 'PATCH', 404, { assigneeId: clientTech.id });
     assert.partialDeepStrictEqual(
       await request(
         managedAdmin,
@@ -232,13 +254,21 @@ test(
     await request(reporter, '?from=2026-02-01T12Z', 'GET', 400);
 
     await request(managedAdmin, assignedPath, 'PATCH', 403, { assigneeId: clientTech.id });
-    assert.partialDeepStrictEqual(
-      await request(dispatcher, assignedPath, 'PATCH', 422, { assigneeId: inactiveId }),
-      { code: 'WORK_ORDER_TECHNICIAN_INELIGIBLE' },
-    );
+    for (const assigneeId of [inactiveId, unskilledId, clientTech.id]) {
+      assert.partialDeepStrictEqual(
+        await request(dispatcher, assignedPath, 'PATCH', 422, { assigneeId }),
+        { code: 'WORK_ORDER_TECHNICIAN_INELIGIBLE' },
+      );
+    }
     await request(selfAdmin, `/${ownClientOrder.id}/assignment`, 'PATCH', 422, {
       assigneeId: firstTech.id,
     });
+    assert.partialDeepStrictEqual(
+      await request(selfAdmin, `/${ownClientOrder.id}/assignment`, 'PATCH', 422, {
+        assigneeId: otherClientTechId,
+      }),
+      { code: 'WORK_ORDER_TECHNICIAN_INELIGIBLE' },
+    );
     assert.partialDeepStrictEqual(
       await request(selfAdmin, `/${ownClientOrder.id}/suggested-technicians`),
       [{ userId: clientTech.id, openJobs: 0 }],
@@ -300,27 +330,47 @@ test(
       await request(firstTech, `${path}/status`, 'PATCH', 409, { status: 'done' }),
       { code: 'WORK_ORDER_INVALID_TRANSITION' },
     );
-    async function finish(actor: Actor) {
-      for (const status of ['in_progress', 'waiting_parts', 'done']) {
+    async function moveThrough(actor: Actor, ...statuses: string[]) {
+      for (const status of statuses) {
         assert.partialDeepStrictEqual(
           await request(actor, `${path}/status`, 'PATCH', 200, { status }),
           { status },
         );
       }
     }
-    await finish(firstTech);
+    await moveThrough(firstTech, 'in_progress', 'done');
+    assert.partialDeepStrictEqual(await request(reporter, path), { status: 'done', parts: [] });
     const idle = await request<{ openJobs: number }[]>(dispatcher, suggestedPath);
     assert.deepEqual(
       idle.map(({ openJobs }) => openJobs),
       [0, 0],
     );
-    assert.partialDeepStrictEqual(await request(reporter, `${path}/reopen`, 'POST'), {
-      status: 'reopened',
-      assigneeId: null,
-      acknowledgedAt: null,
+    const reason = 'Outlet still trips';
+    await request(reporter, reopenPath, 'POST', 400);
+    await request(reporter, reopenPath, 'POST', 400, { reason: '   ' });
+    await request(selfAdmin, reopenPath, 'POST', 404, { reason });
+    assert.partialDeepStrictEqual(
+      await request(reporter, reopenPath, 'POST', 200, {
+        reason: ` ${reason} `,
+      }),
+      {
+        status: 'reopened',
+        assigneeId: null,
+        acknowledgedAt: null,
+      },
+    );
+    assert.partialDeepStrictEqual(await request(reporter, reopenPath, 'POST', 409, { reason }), {
+      code: 'WORK_ORDER_INVALID_TRANSITION',
     });
     await request(dispatcher, assignedPath, 'PATCH', 200, { assigneeId: secondTech.id });
-    await finish(secondTech);
+    await moveThrough(
+      secondTech,
+      'in_progress',
+      'waiting_parts',
+      'in_progress',
+      'waiting_parts',
+      'done',
+    );
     assert.partialDeepStrictEqual(await request(managedAdmin, `${path}/confirm`, 'POST'), {
       status: 'confirmed',
     });
@@ -346,15 +396,25 @@ test(
         ['assigned', 'assigned'],
         ['acknowledged', 'assigned'],
         ['status_changed', 'in_progress'],
-        ['status_changed', 'waiting_parts'],
         ['status_changed', 'done'],
         ['reopened', 'reopened'],
         ['assigned', 'assigned'],
         ['status_changed', 'in_progress'],
         ['status_changed', 'waiting_parts'],
+        ['status_changed', 'in_progress'],
+        ['status_changed', 'waiting_parts'],
         ['status_changed', 'done'],
         ['confirmed', 'confirmed'],
       ],
+    );
+    assert.partialDeepStrictEqual(
+      detail.history.find(({ action }) => action === 'reopened'),
+      {
+        fromStatus: 'done',
+        assigneeId: firstTech.id,
+        actorId: reporter.id,
+        reason,
+      },
     );
 
     const events: EventEnvelope[] = [];
@@ -384,7 +444,6 @@ test(
         'WorkOrderAcknowledged',
         'WorkOrderStatusChanged',
         'WorkOrderStatusChanged',
-        'WorkOrderStatusChanged',
         'WorkOrderClosed',
         'WorkOrderReopened',
         'WorkOrderOpened',
@@ -392,10 +451,19 @@ test(
         'WorkOrderStatusChanged',
         'WorkOrderStatusChanged',
         'WorkOrderStatusChanged',
+        'WorkOrderStatusChanged',
+        'WorkOrderStatusChanged',
         'WorkOrderClosed',
         'WorkOrderConfirmed',
       ],
     );
+    assert.partialDeepStrictEqual(events.find(({ type }) => type === 'WorkOrderReopened')?.data, {
+      fromStatus: 'done',
+      status: 'reopened',
+      assigneeId: null,
+      previousAssigneeId: firstTech.id,
+      reason,
+    });
     for (const event of events.filter(
       ({ type }) => type === 'WorkOrderOpened' || type === 'WorkOrderClosed',
     )) {
@@ -415,6 +483,29 @@ test(
       clientId: managed,
       nodeId: managedNode,
     });
+    await context.test(
+      'allows assisted reports only for platform admins and dispatchers on managed clients',
+      async () => {
+        const platformAdmin = await sign('platform_admin');
+        for (const actor of [platformAdmin, dispatcher]) {
+          assert.partialDeepStrictEqual(await report(actor, managedItem, 'Assisted report'), {
+            clientId: managed,
+            reporterId: actor.id,
+            team: 'platform',
+          });
+          assert.partialDeepStrictEqual(
+            await submitReport(actor, selfItem, 'Assisted report', 404),
+            { code: 'ITEM_NOT_FOUND' },
+          );
+        }
+        for (const actor of [firstTech, selfAdmin]) {
+          assert.partialDeepStrictEqual(
+            await submitReport(actor, managedItem, 'Assisted report', 404),
+            { code: 'ITEM_NOT_FOUND' },
+          );
+        }
+      },
+    );
     await channel.close();
   },
 );

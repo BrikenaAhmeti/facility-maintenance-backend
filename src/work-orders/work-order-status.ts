@@ -26,8 +26,8 @@ export const technicianWorkOrderStatuses = ['in_progress', 'waiting_parts', 'don
 const transitions: Record<WorkOrderStatus, readonly WorkOrderStatus[]> = {
   reported: ['assigned', 'cancelled'],
   assigned: ['in_progress', 'cancelled'],
-  in_progress: ['waiting_parts'],
-  waiting_parts: ['done'],
+  in_progress: ['waiting_parts', 'done'],
+  waiting_parts: ['in_progress', 'done'],
   done: ['confirmed', 'reopened'],
   confirmed: [],
   reopened: ['assigned'],

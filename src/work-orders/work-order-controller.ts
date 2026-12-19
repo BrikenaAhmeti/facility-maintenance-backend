@@ -32,10 +32,10 @@ import {
   AddWorkOrderLogDto,
   AddWorkOrderPartDto,
   AssignWorkOrderDto,
-  CancelWorkOrderDto,
   ListWorkOrdersDto,
   ReportWorkOrderDto,
   UpdateWorkOrderStatusDto,
+  WorkOrderReasonDto,
 } from './work-order-dto';
 import {
   AddWorkOrderAttachmentCommand,
@@ -140,8 +140,14 @@ export class WorkOrderController {
 
   @Post(':id/reopen')
   @HttpCode(HttpStatus.OK)
-  reopen(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.commands.execute(new ChangeWorkOrderCommand(user, id, { type: 'reopened' }));
+  reopen(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() { reason }: WorkOrderReasonDto,
+  ) {
+    return this.commands.execute(
+      new ChangeWorkOrderCommand(user, id, { type: 'reopened', reason }),
+    );
   }
 
   @Post(':id/cancel')
@@ -149,7 +155,7 @@ export class WorkOrderController {
   cancel(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() { reason }: CancelWorkOrderDto,
+    @Body() { reason }: WorkOrderReasonDto,
   ) {
     return this.commands.execute(
       new ChangeWorkOrderCommand(user, id, { type: 'cancelled', reason }),

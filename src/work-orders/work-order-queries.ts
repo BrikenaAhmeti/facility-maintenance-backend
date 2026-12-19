@@ -1,20 +1,6 @@
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { Query, QueryHandler, type IQueryHandler } from '@nestjs/cqrs';
-import {
-  and,
-  arrayContains,
-  asc,
-  count,
-  desc,
-  eq,
-  gte,
-  ilike,
-  inArray,
-  lt,
-  lte,
-  or,
-  sql,
-} from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, ilike, inArray, lt, lte, or, sql } from 'drizzle-orm';
 import { Database } from '../database/database';
 import { technicianProjections } from '../database/maintenance-schema';
 import {
@@ -261,12 +247,7 @@ export class SuggestTechniciansHandler implements IQueryHandler<SuggestTechnicia
               inArray(workOrders.status, openWorkOrderStatuses),
             ),
           )
-          .where(
-            and(
-              eligibleTechnicians(team, clientId),
-              arrayContains(technicianProjections.skills, [category]),
-            ),
-          )
+          .where(eligibleTechnicians(team, clientId, category))
           .groupBy(technicianProjections.userId);
         const scope = team === 'platform' ? 'platform' : `client:${encodeURIComponent(clientId)}`;
         return {

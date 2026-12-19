@@ -236,7 +236,11 @@ type WorkOrderEventIds = { workOrderId: string; clientId: string; nodeId: string
 type WorkOrderEventData =
   | WorkOrderEventIds
   | (Omit<WorkOrderRecord, 'id'> &
-      WorkOrderEventIds & { fromStatus?: WorkOrder['status']; reason?: string });
+      WorkOrderEventIds & {
+        fromStatus?: WorkOrder['status'];
+        reason?: string;
+        previousAssigneeId?: string | null;
+      });
 
 export const workOrderEvents = pgTable('work_order_events', {
   eventId: uuid('event_id').defaultRandom().primaryKey(),

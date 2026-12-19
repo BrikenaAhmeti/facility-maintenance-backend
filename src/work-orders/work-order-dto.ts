@@ -134,7 +134,7 @@ export class UpdateWorkOrderStatusDto {
   status!: (typeof technicianWorkOrderStatuses)[number];
 }
 
-export class CancelWorkOrderDto {
+export class WorkOrderReasonDto {
   @Transform(trim)
   @IsString()
   @Length(1, 1000)
