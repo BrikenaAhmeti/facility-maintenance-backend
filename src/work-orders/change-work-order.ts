@@ -1,6 +1,6 @@
 import { ForbiddenException, UnprocessableEntityException } from '@nestjs/common';
 import { Command, CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { Database, type DatabaseTransaction } from '../database/database';
 import { technicianProjections } from '../database/maintenance-schema';
 import {
@@ -64,7 +64,7 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
       const previousAssigneeId = change.type === 'reopened' ? order.assigneeId : undefined;
       const [saved] = await transaction
         .update(workOrders)
-        .set(fields)
+        .set({ ...fields, protectionRevision: sql`${workOrders.protectionRevision} + 1` })
         .where(eq(workOrders.id, id))
         .returning();
       await transaction.insert(workOrderStatusHistory).values({
@@ -77,16 +77,11 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
         reason,
         occurredAt: now,
       });
-      const response = workOrderRecord(saved);
-      await queueWorkOrderEvents(
-        transaction,
-        response,
-        changeEvents[change.type],
-        order.status,
-        now,
-        { reason, previousAssigneeId },
-      );
-      return response;
+      await queueWorkOrderEvents(transaction, saved, changeEvents[change.type], order.status, now, {
+        reason,
+        previousAssigneeId,
+      });
+      return workOrderRecord(saved);
     });
   }
 

@@ -52,16 +52,17 @@ test(
     context.after(async () => {
       try {
         if (!migrated) return;
-        const orders = database
+        const orders = await database
           .select({ id: workOrders.id })
           .from(workOrders)
           .where(eq(workOrders.reporterId, reporterId));
+        const orderIds = orders.map(({ id }) => id);
         await database
           .delete(workOrderEvents)
-          .where(sql`${workOrderEvents.data}->>'reporterId' = ${reporterId}`);
+          .where(inArray(sql<string>`${workOrderEvents.data}->>'workOrderId'`, orderIds));
         await database
           .delete(workOrderStatusHistory)
-          .where(inArray(workOrderStatusHistory.workOrderId, orders));
+          .where(inArray(workOrderStatusHistory.workOrderId, orderIds));
         await database.delete(workOrders).where(eq(workOrders.reporterId, reporterId));
         await database
           .delete(itemProjections)

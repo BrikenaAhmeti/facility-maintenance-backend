@@ -8,22 +8,25 @@ import { eq, lte } from 'drizzle-orm';
 import { Database, type DatabaseTransaction } from '../database/database';
 import {
   workOrderEvents,
+  workOrderRecord,
   workOrderReceipts,
-  type WorkOrderRecord,
+  type WorkOrder,
 } from '../database/work-order-schema';
 import { EventPublisher } from '../shared/event-publisher';
+import { workOrderProtectionEvent } from './work-order-protection';
 import { openWorkOrderStatuses, type WorkOrderStatus } from './work-order-status';
 
 type PendingWorkOrderEvent = typeof workOrderEvents.$inferInsert;
 
 export function queueWorkOrderEvents(
   transaction: DatabaseTransaction,
-  { id: workOrderId, ...order }: WorkOrderRecord,
+  workOrder: WorkOrder,
   type: NonNullable<PendingWorkOrderEvent['type']>,
   fromStatus: WorkOrderStatus | null,
   occurredAt: Date,
   details?: { reason?: string; previousAssigneeId?: string | null },
 ) {
+  const { id: workOrderId, ...order } = workOrderRecord(workOrder);
   const data = {
     workOrderId,
     ...order,
@@ -40,6 +43,8 @@ export function queueWorkOrderEvents(
       data: { workOrderId, clientId: order.clientId, nodeId: order.nodeId },
     });
   }
+  const protection = workOrderProtectionEvent(workOrder);
+  events.push({ type: protection.type, occurredAt, data: protection.data });
   return transaction.insert(workOrderEvents).values(events);
 }
 

@@ -1,10 +1,13 @@
 import { inArray, sql } from 'drizzle-orm';
 import { SignJWT } from 'jose';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { Database } from '../src/database/database';
 import {
   clientModeProjections,
@@ -25,6 +28,7 @@ import { RedisClient } from '../src/shared/redis-client';
 import { migrateTestDatabase } from './database-migrations';
 
 type Actor = { id: string; orgId: string | null; token: string };
+const protectionEventType = 'WorkOrderProtectionChanged';
 
 test(
   'scopes work orders and records assignment, lifecycle changes and workload',
@@ -160,6 +164,7 @@ test(
       'WorkOrderReopened',
       'WorkOrderConfirmed',
       'WorkOrderCancelled',
+      protectionEventType,
     ]) {
       await channel.bindQueue(queue, eventExchange, type);
     }
@@ -419,10 +424,14 @@ test(
 
     const events: EventEnvelope[] = [];
     const cancelledEvents: EventEnvelope[] = [];
+    const protectionEvents: EventEnvelope[] = [];
+    const cancelledProtectionEvents: EventEnvelope[] = [];
     const deadline = Date.now() + 8_000;
     while (
       events.at(-1)?.type !== 'WorkOrderConfirmed' ||
-      cancelledEvents.at(-1)?.type !== 'WorkOrderClosed'
+      cancelledEvents.at(-1)?.type !== 'WorkOrderClosed' ||
+      protectionEvents.length < detail.history.length ||
+      cancelledProtectionEvents.length < 2
     ) {
       assert.ok(Date.now() < deadline, 'Timed out waiting for work order events');
       const message = await channel.get(queue, { noAck: true });
@@ -432,8 +441,13 @@ test(
       }
       const event = decodeEvent(message.content);
       if (!isRecord(event.data)) continue;
-      if (event.data.workOrderId === order.id) events.push(event);
-      if (event.data.workOrderId === other.id) cancelledEvents.push(event);
+      const protection = event.type === protectionEventType;
+      if (event.data.workOrderId === order.id) {
+        (protection ? protectionEvents : events).push(event);
+      }
+      if (event.data.workOrderId === other.id) {
+        (protection ? cancelledProtectionEvents : cancelledEvents).push(event);
+      }
     }
     assert.deepEqual(
       events.map(({ type }) => type),
@@ -483,6 +497,91 @@ test(
       clientId: managed,
       nodeId: managedNode,
     });
+    const protection = (workOrderId: string, revision: number, protectedState: boolean) => ({
+      workOrderId,
+      clientId: managed,
+      nodeId: managedNode,
+      revision,
+      protected: protectedState,
+    });
+    assert.deepEqual(
+      protectionEvents.map(({ version, data }) => ({ version, data })),
+      detail.history.map(({ toStatus }, index) => ({
+        version: 1,
+        data: protection(order.id, index + 1, toStatus !== 'confirmed'),
+      })),
+    );
+    assert.deepEqual(
+      cancelledProtectionEvents.map(({ version, data }) => ({ version, data })),
+      [true, false].map((state, index) => ({
+        version: 1,
+        data: protection(other.id, index + 1, state),
+      })),
+    );
+
+    await context.test(
+      'replays only the latest protection snapshot per work order twice',
+      async () => {
+        const { queue: replayQueue } = await channel.assertQueue('', { exclusive: true });
+        await channel.bindQueue(replayQueue, eventExchange, '#');
+        const clientIds: string[] = [managed, self];
+        const readState = async () => {
+          const tickets = await database
+            .select()
+            .from(workOrders)
+            .where(inArray(workOrders.clientId, clientIds))
+            .orderBy(workOrders.id);
+          const history = await database
+            .select()
+            .from(workOrderStatusHistory)
+            .where(
+              inArray(
+                workOrderStatusHistory.workOrderId,
+                tickets.map(({ id }) => id),
+              ),
+            )
+            .orderBy(workOrderStatusHistory.sequence);
+          return { tickets, history };
+        };
+        const before = await readState();
+        const expected = [
+          protection(order.id, detail.history.length, false),
+          protection(other.id, 2, false),
+          { ...protection(ownClientOrder.id, 2, true), clientId: self, nodeId: selfNode },
+        ];
+        const replay = promisify(execFile);
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          await replay(process.execPath, [join(__dirname, '../src/events-replay.js')], {
+            timeout: 10_000,
+          });
+          const snapshots = new Map<string, unknown>();
+          for (;;) {
+            const message = await channel.get(replayQueue, { noAck: true });
+            if (!message) break;
+            const { data, type, version, producer } = decodeEvent(message.content);
+            if (
+              !isRecord(data) ||
+              typeof data.clientId !== 'string' ||
+              !clientIds.includes(data.clientId)
+            )
+              continue;
+
+            assert.equal(type, protectionEventType);
+            assert.equal(version, 1);
+            assert.equal(producer, 'maintenance');
+            const { workOrderId } = data;
+            assert.ok(typeof workOrderId === 'string');
+            assert.ok(!snapshots.has(workOrderId));
+            snapshots.set(workOrderId, data);
+          }
+          assert.equal(snapshots.size, expected.length);
+          for (const snapshot of expected)
+            assert.deepEqual(snapshots.get(snapshot.workOrderId), snapshot);
+          assert.deepEqual(await readState(), before);
+        }
+      },
+    );
+
     await context.test(
       'allows assisted reports only for platform admins and dispatchers on managed clients',
       async () => {

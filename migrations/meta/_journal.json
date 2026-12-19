@@ -29,6 +29,13 @@
       "when": 1797635705481,
       "tag": "0003_work-order-entries",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797693703815,
+      "tag": "0004_work-order-protection",
+      "breakpoints": true
     }
   ]
 }

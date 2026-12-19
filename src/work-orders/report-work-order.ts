@@ -146,15 +146,14 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
       })
       .returning();
 
-    const body = workOrderRecord(order);
     await transaction.insert(workOrderStatusHistory).values({
       workOrderId: order.id,
       toStatus: order.status,
       actorId: user.sub,
       occurredAt: now,
     });
-    await queueWorkOrderEvents(transaction, body, 'WorkOrderCreated', null, now);
+    await queueWorkOrderEvents(transaction, order, 'WorkOrderCreated', null, now);
 
-    return { status: 201, body };
+    return { status: 201, body: workOrderRecord(order) };
   }
 }

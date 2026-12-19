@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   bigserial,
   check,
   index,
@@ -43,6 +44,7 @@ export const workOrderEventType = pgEnum('work_order_event_type', [
   'WorkOrderCancelled',
   'WorkOrderOpened',
   'WorkOrderClosed',
+  'WorkOrderProtectionChanged',
 ]);
 
 function dateTime(name: string) {
@@ -63,6 +65,7 @@ export const workOrders = pgTable(
     description: text('description').notNull(),
     priority: workOrderPriority('priority').notNull(),
     status: workOrderStatus('status').default('reported').notNull(),
+    protectionRevision: bigint('protection_revision', { mode: 'number' }).default(1).notNull(),
     reporterId: text('reporter_id').notNull(),
     assigneeId: text('assignee_id'),
     team: workOrderTeam('team').notNull(),
@@ -203,7 +206,10 @@ export const workOrderCounters = pgTable('work_order_counters', {
 
 export type WorkOrder = typeof workOrders.$inferSelect;
 
-export type WorkOrderRecord = Omit<WorkOrder, 'dueAt' | 'acknowledgedAt' | 'createdAt'> & {
+export type WorkOrderRecord = Omit<
+  WorkOrder,
+  'dueAt' | 'acknowledgedAt' | 'createdAt' | 'protectionRevision'
+> & {
   dueAt: string;
   acknowledgedAt: string | null;
   createdAt: string;
@@ -211,9 +217,23 @@ export type WorkOrderRecord = Omit<WorkOrder, 'dueAt' | 'acknowledgedAt' | 'crea
 
 export function workOrderRecord(order: WorkOrder): WorkOrderRecord {
   return {
-    ...order,
+    id: order.id,
+    number: order.number,
+    clientId: order.clientId,
+    nodeId: order.nodeId,
+    itemId: order.itemId,
+    locationPath: order.locationPath,
+    category: order.category,
+    title: order.title,
+    description: order.description,
+    priority: order.priority,
+    status: order.status,
+    reporterId: order.reporterId,
+    assigneeId: order.assigneeId,
+    team: order.team,
     dueAt: order.dueAt.toISOString(),
     acknowledgedAt: order.acknowledgedAt?.toISOString() ?? null,
+    source: order.source,
     createdAt: order.createdAt.toISOString(),
   };
 }
@@ -233,8 +253,11 @@ export const workOrderReceipts = pgTable(
 );
 
 type WorkOrderEventIds = { workOrderId: string; clientId: string; nodeId: string };
+export type WorkOrderProtection = WorkOrderEventIds & { revision: number; protected: boolean };
+
 type WorkOrderEventData =
   | WorkOrderEventIds
+  | WorkOrderProtection
   | (Omit<WorkOrderRecord, 'id'> &
       WorkOrderEventIds & {
         fromStatus?: WorkOrder['status'];
