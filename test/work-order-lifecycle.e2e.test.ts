@@ -220,6 +220,14 @@ test(
       data: [{ id: order.id }],
       meta: { total: 1 },
     });
+    assert.partialDeepStrictEqual(
+      await request(managedAdmin, `?nodeId=${managedNode}&reporterId=${resident.id}`),
+      { data: [{ id: other.id }], meta: { total: 1 } },
+    );
+    assert.partialDeepStrictEqual(
+      await request(reporter, `?nodeId=${managedNode}&reporterId=${resident.id}`),
+      { data: [], meta: { total: 0 } },
+    );
     await request(reporter, '?from=2026-02-02&to=2026-02-01', 'GET', 400);
     await request(reporter, '?from=2026-02-01T12Z', 'GET', 400);
 
@@ -242,6 +250,15 @@ test(
       await request(dispatcher, assignedPath, 'PATCH', 200, { assigneeId: firstTech.id }),
       { status: 'assigned', assigneeId: firstTech.id },
     );
+    const assignmentSort = `?nodeId=${managedNode}&sortBy=assignment&sortOrder=asc&pageSize=1`;
+    assert.partialDeepStrictEqual(await request(dispatcher, assignmentSort), {
+      data: [{ id: other.id, assigneeId: null }],
+      meta: { page: 1, total: 2, totalPages: 2 },
+    });
+    assert.partialDeepStrictEqual(await request(dispatcher, `${assignmentSort}&page=2`), {
+      data: [{ id: order.id, assigneeId: firstTech.id }],
+      meta: { page: 2, total: 2, totalPages: 2 },
+    });
     assert.partialDeepStrictEqual(await request(dispatcher, suggestedPath), [
       { userId: secondTech.id, openJobs: 0 },
       { userId: firstTech.id, openJobs: 1 },

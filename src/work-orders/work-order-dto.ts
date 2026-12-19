@@ -26,7 +26,15 @@ const normalizeUuid = ({ value }: { value: unknown }) =>
 const queryInteger = ({ value }: { value: unknown }) =>
   typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
 const dateFilter = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
-const sortFields = ['createdAt', 'dueAt', 'number', 'priority', 'status', 'title'] as const;
+const sortFields = [
+  'createdAt',
+  'dueAt',
+  'number',
+  'priority',
+  'status',
+  'title',
+  'assignment',
+] as const;
 export type WorkOrderPriority = (typeof workOrderPriority.enumValues)[number];
 
 export class ReportWorkOrderDto {
@@ -80,6 +88,11 @@ export class ListWorkOrdersDto {
   @Transform(normalizeUuid)
   @IsUUID()
   assigneeId?: string;
+
+  @IsOptional()
+  @Transform(normalizeUuid)
+  @IsUUID()
+  reporterId?: string;
 
   @IsOptional()
   @Transform(trim)

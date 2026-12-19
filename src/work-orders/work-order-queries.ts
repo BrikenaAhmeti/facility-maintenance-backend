@@ -13,6 +13,7 @@ import {
   lt,
   lte,
   or,
+  sql,
 } from 'drizzle-orm';
 import { Database } from '../database/database';
 import { technicianProjections } from '../database/maintenance-schema';
@@ -64,7 +65,7 @@ type SuggestedTechnician = Pick<
 };
 
 function workOrderFilters(user: AuthenticatedUser, filters: ListWorkOrdersDto) {
-  const { status, priority, category, assigneeId, nodeId, search, from, to } = filters;
+  const { status, priority, category, assigneeId, reporterId, nodeId, search, from, to } = filters;
   const start = from ? new Date(from) : undefined;
   const end = to ? new Date(to) : undefined;
   const endOfDay = to?.length === 10;
@@ -82,6 +83,7 @@ function workOrderFilters(user: AuthenticatedUser, filters: ListWorkOrdersDto) {
     priority ? eq(workOrders.priority, priority) : undefined,
     category ? eq(workOrders.category, category) : undefined,
     assigneeId ? eq(workOrders.assigneeId, assigneeId) : undefined,
+    reporterId ? eq(workOrders.reporterId, reporterId) : undefined,
     nodeId ? eq(workOrders.nodeId, nodeId) : undefined,
     start ? gte(workOrders.createdAt, start) : undefined,
     end ? (endOfDay ? lt(workOrders.createdAt, end) : lte(workOrders.createdAt, end)) : undefined,
@@ -112,6 +114,14 @@ export class ListWorkOrdersHandler implements IQueryHandler<ListWorkOrdersQuery>
     const where = workOrderFilters(user, filters);
     const { page, pageSize, sortBy, sortOrder } = filters;
     const sort = sortOrder === 'asc' ? asc : desc;
+    const orderBy =
+      sortBy === 'assignment'
+        ? [
+            sort(sql`${workOrders.assigneeId} is not null`),
+            desc(workOrders.createdAt),
+            desc(workOrders.id),
+          ]
+        : [sort(workOrders[sortBy]), sort(workOrders.id)];
     return this.database.client.transaction(
       async (transaction) => {
         const [{ total }] = await transaction
@@ -122,7 +132,7 @@ export class ListWorkOrdersHandler implements IQueryHandler<ListWorkOrdersQuery>
           .select()
           .from(workOrders)
           .where(where)
-          .orderBy(sort(workOrders[sortBy]), sort(workOrders.id))
+          .orderBy(...orderBy)
           .limit(pageSize)
           .offset((page - 1) * pageSize);
         return {
