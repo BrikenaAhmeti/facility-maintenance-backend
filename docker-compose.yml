@@ -14,6 +14,36 @@ x-backend-healthcheck: &backend-healthcheck
       fetch('http://127.0.0.1:' + process.env.PORT + '/health')
       .then(response => process.exit(response.ok ? 0 : 1), () => process.exit(1))
 
+x-identity-env: &identity-env
+  env_file: ${FACILITY_ENV_DIR:-./env}/identity.env
+
+x-maintenance-env: &maintenance-env
+  env_file: ${FACILITY_ENV_DIR:-./env}/maintenance.env
+
+x-work-order-storage: &work-order-storage
+  S3_ENDPOINT: http://storage:9000
+  S3_PUBLIC_ENDPOINT: http://127.0.0.1:${COMPOSE_STORAGE_PORT:-9000}
+  S3_BUCKET: ${COMPOSE_S3_BUCKET:-facility-work-order-photos}
+  S3_REGION: us-east-1
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Set a local S3 access key}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Set a local S3 secret key}
+
+x-migrate: &migrate
+  depends_on:
+    postgres:
+      condition: service_healthy
+  command:
+    - node
+    - -e
+    - |-
+      const { drizzle } = require('drizzle-orm/node-postgres');
+      const { migrate } = require('drizzle-orm/node-postgres/migrator');
+      const { Pool } = require('pg');
+      const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+      migrate(drizzle(pool), { migrationsFolder: '/migrations' })
+        .finally(() => pool.end())
+        .catch(error => { console.error(error); process.exitCode = 1; });
+
 services:
   postgres:
     image: postgres:19.0-alpine
@@ -60,7 +90,7 @@ services:
       RABBITMQ_DEFAULT_USER: facility
       RABBITMQ_DEFAULT_PASS: facility
     ports:
-      - '127.0.0.1:15672:15672'
+      - '127.0.0.1:${COMPOSE_RABBITMQ_PORT:-15672}:15672'
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
       - ./infra/monitoring/rabbitmq-enabled-plugins:/etc/rabbitmq/enabled_plugins:ro
@@ -75,21 +105,80 @@ services:
     environment:
       MP_DATABASE: /data/mailpit.db
     ports:
-      - '127.0.0.1:8025:8025'
+      - '127.0.0.1:${COMPOSE_MAILPIT_PORT:-8025}:8025'
     volumes:
       - mailpit-data:/data
     healthcheck:
       <<: *healthcheck
       test: [CMD, /mailpit, readyz]
 
-  identity:
-    build: ./backend/identity
-    env_file: ./env/identity.env
+  storage:
+    image: rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:?Set a local S3 access key}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?Set a local S3 secret key}
+      RUSTFS_CONSOLE_ENABLE: 'false'
     ports:
-      - '127.0.0.1:3001:3001'
+      - '127.0.0.1:${COMPOSE_STORAGE_PORT:-9000}:9000'
+    volumes:
+      - storage-data:/data
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, curl, -fsS, 'http://127.0.0.1:9000/health']
+
+  storage-init:
+    <<: *maintenance-env
+    image: ${COMPOSE_PROJECT_NAME}-maintenance
+    pull_policy: never
+    environment: *work-order-storage
     depends_on:
-      postgres:
+      storage:
         condition: service_healthy
+    command:
+      - node
+      - -e
+      - |-
+        const { S3Client, HeadBucketCommand, CreateBucketCommand } = require('@aws-sdk/client-s3');
+        const { S3_ENDPOINT, S3_BUCKET, S3_REGION, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY } = process.env;
+        const client = new S3Client({
+          endpoint: S3_ENDPOINT,
+          region: S3_REGION,
+          forcePathStyle: true,
+          credentials: { accessKeyId: S3_ACCESS_KEY_ID, secretAccessKey: S3_SECRET_ACCESS_KEY },
+        });
+        const bucket = { Bucket: S3_BUCKET };
+        client.send(new HeadBucketCommand(bucket))
+          .catch(error => {
+            if (error.name !== 'NotFound') throw error;
+            return client.send(new CreateBucketCommand(bucket));
+          })
+          .finally(() => client.destroy())
+          .catch(error => { console.error(error); process.exitCode = 1; });
+
+  identity-migrate:
+    <<: [*identity-env, *migrate]
+    image: ${COMPOSE_PROJECT_NAME}-identity
+    pull_policy: never
+    volumes:
+      - ./backend/identity/migrations:/migrations:ro
+
+  maintenance-migrate:
+    <<: [*maintenance-env, *migrate]
+    image: ${COMPOSE_PROJECT_NAME}-maintenance
+    pull_policy: never
+    volumes:
+      - ./migrations:/migrations:ro
+
+  identity:
+    <<: *identity-env
+    build: ./backend/identity
+    environment:
+      CORS_ORIGIN: http://127.0.0.1:${COMPOSE_FRONTEND_PORT:-8080}
+    ports:
+      - '127.0.0.1:${COMPOSE_IDENTITY_PORT:-3001}:3001'
+    depends_on:
+      identity-migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       rabbitmq:
@@ -98,9 +187,11 @@ services:
 
   property:
     build: ./backend/property
-    env_file: ./env/property.env
+    env_file: ${FACILITY_ENV_DIR:-./env}/property.env
+    environment:
+      CORS_ORIGIN: http://127.0.0.1:${COMPOSE_FRONTEND_PORT:-8080}
     ports:
-      - '127.0.0.1:3002:3002'
+      - '127.0.0.1:${COMPOSE_PROPERTY_PORT:-3002}:3002'
     depends_on:
       mongo:
         condition: service_healthy
@@ -111,13 +202,18 @@ services:
     healthcheck: *backend-healthcheck
 
   maintenance:
+    <<: *maintenance-env
     build: .
-    env_file: ./env/maintenance.env
+    environment:
+      <<: *work-order-storage
+      CORS_ORIGIN: http://127.0.0.1:${COMPOSE_FRONTEND_PORT:-8080}
     ports:
-      - '127.0.0.1:3000:3000'
+      - '127.0.0.1:${COMPOSE_MAINTENANCE_PORT:-3000}:3000'
     depends_on:
-      postgres:
-        condition: service_healthy
+      maintenance-migrate:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       rabbitmq:
@@ -126,9 +222,14 @@ services:
 
   notification:
     build: ./backend/notification
-    env_file: ./env/notification.env
+    env_file: ${FACILITY_ENV_DIR:-./env}/notification.env
+    environment:
+      CORS_ORIGIN: http://127.0.0.1:${COMPOSE_FRONTEND_PORT:-8080}
+      SMTP_HOST: mailpit
+      SMTP_PORT: '1025'
+      WEB_APP_URL: http://127.0.0.1:${COMPOSE_FRONTEND_PORT:-8080}
     ports:
-      - '127.0.0.1:3003:3003'
+      - '127.0.0.1:${COMPOSE_NOTIFICATIONS_PORT:-3003}:3003'
     depends_on:
       mongo:
         condition: service_healthy
@@ -144,9 +245,13 @@ services:
     build:
       context: ./frontend
       args:
-        VITE_API_URL: ${VITE_API_URL:-http://localhost:3001/api/v1}
+        VITE_API_URL: ${VITE_API_URL:-/api/v1}
+        VITE_IDENTITY_URL: ${VITE_IDENTITY_URL:-http://127.0.0.1:${COMPOSE_IDENTITY_PORT:-3001}/api/v1}
+        VITE_PROPERTY_URL: ${VITE_PROPERTY_URL:-http://127.0.0.1:${COMPOSE_PROPERTY_PORT:-3002}/api/v1}
+        VITE_MAINTENANCE_URL: ${VITE_MAINTENANCE_URL:-http://127.0.0.1:${COMPOSE_MAINTENANCE_PORT:-3000}/api/v1}
+        VITE_NOTIFICATIONS_URL: ${VITE_NOTIFICATIONS_URL:-http://127.0.0.1:${COMPOSE_NOTIFICATIONS_PORT:-3003}/api/v1}
     ports:
-      - '127.0.0.1:8080:8080'
+      - '127.0.0.1:${COMPOSE_FRONTEND_PORT:-8080}:8080'
     healthcheck:
       <<: *healthcheck
       test: [CMD, wget, -q, --spider, 'http://127.0.0.1:8080/']
@@ -205,5 +310,6 @@ volumes:
   redis-data:
   rabbitmq-data:
   mailpit-data:
+  storage-data:
   prometheus-data:
   grafana-data:

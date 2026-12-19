@@ -40,14 +40,54 @@ Export `GRAFANA_ADMIN_PASSWORD` with a password of your choice before starting e
 
 ## Docker Compose
 
-Keep `CORS_ORIGIN=http://localhost:8080` in the service env files for Compose.
+Set `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` in the root `.env` or export them
+before starting Compose. Generate separate local values with `openssl rand -hex 12`
+and `openssl rand -hex 24`. Compose uses them to create a private RustFS bucket.
 
 ```sh
 docker compose up --build -d --wait
 docker compose ps
 ```
 
+Open the frontend at `http://127.0.0.1:8080`. The built app uses
+`http://127.0.0.1:3001/api/v1` for Identity, `http://127.0.0.1:3002/api/v1` for Property,
+`http://127.0.0.1:3000/api/v1` for Maintenance, and `http://127.0.0.1:3003/api/v1`
+for Notifications. The pinned Notifications service exposes health and metrics and delivers
+test mail through `mailpit:1025`. Its `/api/v1/notifications` route currently returns `404`.
+
+Identity and Maintenance migrations run before their HTTP servers start. To load local data,
+set `SEED_PASSWORD` in `env/identity.env` before starting the stack, then run these commands.
+
+```sh
+docker compose exec -T identity node dist/database/seed.js
+docker compose exec -T property node dist/database/seed.js
+docker compose run --rm --no-deps -T -v "$PWD/seeds:/app/seeds:ro" \
+  maintenance node dist/database/seed.js
+```
+
+Once the `events.maintenance` and `events.property` queues have active consumers in
+RabbitMQ management, populate their local copies.
+
+```sh
+docker compose exec -T identity node dist/events-replay.js
+docker compose exec -T property node dist/events-replay.js
+docker compose exec -T maintenance node dist/events-replay.js
+```
+
+After the Maintenance replay has been applied, mark the Property rebuild complete with
+`docker compose exec -T property node dist/work-orders/protection-readiness.js complete`.
+Property returns `503` on archive requests until that point. Subsequent ticket changes
+can take time to reach Property through RabbitMQ.
+
 Use `docker compose down` to stop Compose. Run one local stack at a time to avoid port conflicts.
+
+### Compose smoke test
+
+Run `node scripts/compose-smoke.mjs` with the Node version in `.nvmrc`. The test creates a
+separate Compose project with temporary credentials, ports, and volumes. It checks migrations,
+seeds, consumer readiness, all three replays, Mailpit delivery, and the report-to-confirmation
+flow. It also checks that signed photo URLs open from the host and that unsigned reads fail.
+The script prints service logs when a check fails and removes its containers and volumes.
 
 ## Kubernetes
 
@@ -75,16 +115,17 @@ and its data.
 
 | Service              | Docker Compose                                        | Kubernetes                                                 |
 | -------------------- | ----------------------------------------------------- | ---------------------------------------------------------- |
-| Frontend             | [localhost:8080](http://localhost:8080)               | [domus.localhost](https://domus.localhost)                 |
+| Frontend             | [127.0.0.1:8080](http://127.0.0.1:8080)               | [domus.localhost](https://domus.localhost)                 |
 | API                  | Ports 3000–3003 under `/api/v1`                       | [domus.localhost/api/v1](https://domus.localhost/api/v1)   |
-| Maintenance health   | [localhost:3000/health](http://localhost:3000/health) | `maintenance:3000/health` in the cluster                   |
-| Identity health      | [localhost:3001/health](http://localhost:3001/health) | `identity:3001/health` in the cluster                      |
-| Property health      | [localhost:3002/health](http://localhost:3002/health) | `property:3002/health` in the cluster                      |
-| Notifications health | [localhost:3003/health](http://localhost:3003/health) | `notification:3003/health` in the cluster                  |
-| Grafana              | [localhost:3004](http://localhost:3004)               | [localhost:3000](http://localhost:3000) via port-forward   |
-| Prometheus           | [localhost:9090](http://localhost:9090)               | [localhost:9090](http://localhost:9090) via port-forward   |
-| RabbitMQ management  | [localhost:15672](http://localhost:15672)             | [localhost:15672](http://localhost:15672) via port-forward |
-| Mailpit              | [localhost:8025](http://localhost:8025)               | [localhost:8025](http://localhost:8025) via port-forward   |
+| Maintenance health   | [127.0.0.1:3000/health](http://127.0.0.1:3000/health) | `maintenance:3000/health` in the cluster                   |
+| Identity health      | [127.0.0.1:3001/health](http://127.0.0.1:3001/health) | `identity:3001/health` in the cluster                      |
+| Property health      | [127.0.0.1:3002/health](http://127.0.0.1:3002/health) | `property:3002/health` in the cluster                      |
+| Notifications health | [127.0.0.1:3003/health](http://127.0.0.1:3003/health) | `notification:3003/health` in the cluster                  |
+| Grafana              | [127.0.0.1:3004](http://127.0.0.1:3004)               | [localhost:3000](http://localhost:3000) via port-forward   |
+| Prometheus           | [127.0.0.1:9090](http://127.0.0.1:9090)               | [localhost:9090](http://localhost:9090) via port-forward   |
+| RabbitMQ management  | [127.0.0.1:15672](http://127.0.0.1:15672)             | [localhost:15672](http://localhost:15672) via port-forward |
+| Mailpit              | [127.0.0.1:8025](http://127.0.0.1:8025)               | [localhost:8025](http://localhost:8025) via port-forward   |
+| Photo storage        | [127.0.0.1:9000](http://127.0.0.1:9000)               | Configured with the Maintenance storage endpoint           |
 
 The Kubernetes Gateway serves HTTPS on 443 and redirects HTTP on 80. Grafana's default username
 is `admin`. Sign in to RabbitMQ management as `facility`.
@@ -108,9 +149,9 @@ those snapshots.
 
 RabbitMQ handles the retry delay and delivery limit on the service's quorum queue. [RabbitMQ quorum queues](https://www.rabbitmq.com/docs/quorum-queues)
 
-Run `npm run migrate` followed by `npm run seed` with `DATABASE_URL` pointing to the Maintenance
-database before starting Maintenance. Once its consumer is running, use `npm run events:replay`
-in Identity and Property to populate the local copies from existing data.
+Outside Compose, run `npm run migrate` followed by `npm run seed` with `DATABASE_URL` pointing to
+the Maintenance database. Once its consumer is running, use `npm run events:replay` in Identity
+and Property to populate the local copies from existing data.
 
 ## Work orders
 
@@ -134,10 +175,11 @@ upload `report` images. JPEG, PNG, GIF, WebP, AVIF and HEIC/HEIF files are limit
 The work order detail includes logs, parts and attachments. Attachment responses include URLs
 that expire after five minutes.
 
-Uploads use an existing private bucket. Set `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID` and
-`S3_SECRET_ACCESS_KEY` for Maintenance. `S3_REGION` defaults to `us-east-1`. The keys need read,
-write and delete access to the `work-orders/` prefix. Use an endpoint reachable by Maintenance
-and by clients opening the download links.
+Uploads use a private bucket. Compose sends uploads to `http://storage:9000` and signs downloads
+for `http://127.0.0.1:9000`. For deployments with an existing bucket, set `S3_ENDPOINT`,
+`S3_BUCKET`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` for Maintenance. Set
+`S3_PUBLIC_ENDPOINT` if browsers reach the storage server at a different URL. `S3_REGION`
+defaults to `us-east-1`. The keys need read, write and delete access to the `work-orders/` prefix.
 
 ## GitHub Actions
 

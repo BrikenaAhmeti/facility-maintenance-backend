@@ -12,18 +12,7 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 
-function readStorage() {
-  const endpoint = process.env.S3_ENDPOINT?.trim();
-  const bucket = process.env.S3_BUCKET?.trim();
-  const accessKeyId = process.env.S3_ACCESS_KEY_ID?.trim();
-  const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY?.trim();
-  if (!endpoint && !bucket && !accessKeyId && !secretAccessKey) return;
-  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
-    throw new Error(
-      'S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set together',
-    );
-  }
-
+function storageEndpoint(endpoint: string, name: string) {
   const url = URL.parse(endpoint);
   if (
     !url ||
@@ -34,19 +23,39 @@ function readStorage() {
     url.hash
   ) {
     throw new Error(
-      'S3_ENDPOINT must be an HTTP or HTTPS URL without credentials, a query or a fragment',
+      name + ' must be an HTTP or HTTPS URL without credentials, a query or a fragment',
     );
   }
 
+  return url.href;
+}
+
+function readStorage() {
+  const endpoint = process.env.S3_ENDPOINT?.trim();
+  const publicEndpoint = process.env.S3_PUBLIC_ENDPOINT?.trim();
+  const bucket = process.env.S3_BUCKET?.trim();
+  const accessKeyId = process.env.S3_ACCESS_KEY_ID?.trim();
+  const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY?.trim();
+  if (!endpoint && !publicEndpoint && !bucket && !accessKeyId && !secretAccessKey) return;
+  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
+    throw new Error(
+      'S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set together',
+    );
+  }
+
+  const options = {
+    region: process.env.S3_REGION?.trim() || 'us-east-1',
+    credentials: { accessKeyId, secretAccessKey },
+    forcePathStyle: true,
+    requestChecksumCalculation: 'WHEN_REQUIRED' as const,
+  };
+  const uploadUrl = storageEndpoint(endpoint, 'S3_ENDPOINT');
+  const downloadUrl = publicEndpoint && storageEndpoint(publicEndpoint, 'S3_PUBLIC_ENDPOINT');
+
   return {
     bucket,
-    client: new S3Client({
-      endpoint: url.href,
-      region: process.env.S3_REGION?.trim() || 'us-east-1',
-      credentials: { accessKeyId, secretAccessKey },
-      forcePathStyle: true,
-      requestChecksumCalculation: 'WHEN_REQUIRED',
-    }),
+    client: new S3Client({ ...options, endpoint: uploadUrl }),
+    publicClient: downloadUrl ? new S3Client({ ...options, endpoint: downloadUrl }) : undefined,
   };
 }
 
@@ -57,6 +66,7 @@ export class WorkOrderStorage implements OnModuleDestroy {
 
   onModuleDestroy() {
     this.storage?.client.destroy();
+    this.storage?.publicClient?.destroy();
   }
 
   async upload(key: string, body: Buffer, contentType: string) {
@@ -93,10 +103,14 @@ export class WorkOrderStorage implements OnModuleDestroy {
   }
 
   downloadUrl(key: string) {
-    const { client, bucket } = this.requireStorage();
-    return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), {
-      expiresIn: 300,
-    });
+    const { client, publicClient, bucket } = this.requireStorage();
+    return getSignedUrl(
+      publicClient ?? client,
+      new GetObjectCommand({ Bucket: bucket, Key: key }),
+      {
+        expiresIn: 300,
+      },
+    );
   }
 
   private requireStorage() {
