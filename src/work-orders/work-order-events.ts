@@ -4,13 +4,16 @@ import {
   type OnApplicationBootstrap,
   type OnModuleDestroy,
 } from '@nestjs/common';
-import { eq, lte } from 'drizzle-orm';
+import { and, desc, eq, lte } from 'drizzle-orm';
 import { Database, type DatabaseTransaction } from '../database/database';
 import {
   workOrderEvents,
   workOrderRecord,
   workOrderReceipts,
+  workOrderStatusHistory,
   type WorkOrder,
+  type WorkOrderChangeDetails,
+  type WorkOrderEventTarget,
 } from '../database/work-order-schema';
 import { EventPublisher } from '../shared/event-publisher';
 import { workOrderProtectionEvent } from './work-order-protection';
@@ -18,22 +21,67 @@ import { openWorkOrderStatuses, type WorkOrderStatus } from './work-order-status
 
 type PendingWorkOrderEvent = typeof workOrderEvents.$inferInsert;
 
+export function workOrderEventTarget(
+  order: WorkOrder,
+  occurredAt: Date,
+  previousAssigneeId: string | null,
+): WorkOrderEventTarget {
+  return {
+    workOrderId: order.id,
+    clientId: order.clientId,
+    nodeId: order.nodeId,
+    reporterId: order.reporterId,
+    previousAssigneeId,
+    occurredAt: occurredAt.toISOString(),
+  };
+}
+
+export async function previousWorkOrderAssignee(
+  transaction: DatabaseTransaction,
+  order: WorkOrder,
+) {
+  if (order.status !== 'reopened') return order.assigneeId;
+  const [previous] = await transaction
+    .select({ assigneeId: workOrderStatusHistory.assigneeId })
+    .from(workOrderStatusHistory)
+    .where(
+      and(
+        eq(workOrderStatusHistory.workOrderId, order.id),
+        eq(workOrderStatusHistory.action, 'reopened'),
+      ),
+    )
+    .orderBy(desc(workOrderStatusHistory.sequence))
+    .limit(1);
+  return previous?.assigneeId ?? null;
+}
+
 export function queueWorkOrderEvents(
   transaction: DatabaseTransaction,
   workOrder: WorkOrder,
   type: NonNullable<PendingWorkOrderEvent['type']>,
   fromStatus: WorkOrderStatus | null,
   occurredAt: Date,
-  details?: { reason?: string; previousAssigneeId?: string | null },
+  {
+    previousAssigneeId = null,
+    acknowledged = false,
+    ...details
+  }: WorkOrderChangeDetails & { previousAssigneeId?: string | null; acknowledged?: boolean } = {},
 ) {
   const { id: workOrderId, ...order } = workOrderRecord(workOrder);
   const data = {
-    workOrderId,
     ...order,
+    ...workOrderEventTarget(workOrder, occurredAt, previousAssigneeId),
     ...(fromStatus && { fromStatus }),
     ...details,
   };
   const events: PendingWorkOrderEvent[] = [{ type, occurredAt, data }];
+  if (acknowledged) {
+    events.push({
+      type: 'WorkOrderAcknowledged',
+      occurredAt,
+      data: { ...data, fromStatus: 'assigned', previousAssigneeId: null },
+    });
+  }
   const wasOpen = fromStatus !== null && openWorkOrderStatuses.includes(fromStatus);
   const isOpen = openWorkOrderStatuses.includes(order.status);
   if (wasOpen !== isOpen) {

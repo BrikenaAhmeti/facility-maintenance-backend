@@ -73,8 +73,7 @@ function secondsAt(time: string) {
 }
 
 export function planOpening(plan: ClientPlanSnapshotEvent, site: PlanSite, now: Date) {
-  if (plan.mode === 'self' || site.addOns.some(({ code }) => code === 'round_the_clock'))
-    return now;
+  if (alwaysOpen(plan, site)) return now;
   let next = Infinity;
   for (const { isoWeekday, opensAt, closesAt, timeZone } of plan.hours ?? []) {
     const local = localTime(now, timeZone);
@@ -94,4 +93,49 @@ export function planOpening(plan: ClientPlanSnapshotEvent, site: PlanSite, now: 
     );
   }
   return Number.isFinite(next) ? new Date(next) : null;
+}
+
+function alwaysOpen(plan: ClientPlanSnapshotEvent, site: PlanSite) {
+  return plan.mode === 'self' || site.addOns.some(({ code }) => code === 'round_the_clock');
+}
+
+function serviceWindowEnd(plan: ClientPlanSnapshotEvent, now: Date) {
+  const ends = (plan.hours ?? []).flatMap(({ isoWeekday, opensAt, closesAt, timeZone }) => {
+    const local = localTime(now, timeZone);
+    const end = secondsAt(closesAt);
+    if (
+      local.weekday !== isoWeekday ||
+      local.seconds < secondsAt(opensAt) ||
+      local.seconds >= end
+    ) {
+      return [];
+    }
+    const future = localInstants(local.date, end, timeZone).filter(
+      (instant) => instant > now.getTime(),
+    );
+    return future.length ? [Math.min(...future)] : [];
+  });
+  return Math.max(now.getTime(), ...ends);
+}
+
+export function afterPaidMinutes(
+  plan: ClientPlanSnapshotEvent,
+  site: PlanSite,
+  start: Date,
+  minutes: number,
+) {
+  let remaining = minutes * minuteMs;
+  if (alwaysOpen(plan, site)) return new Date(start.getTime() + remaining);
+
+  let cursor = start;
+  while (remaining > 0) {
+    const opens = planOpening(plan, site, cursor);
+    if (!opens) return null;
+    const end = serviceWindowEnd(plan, opens);
+    const available = end - opens.getTime();
+    if (remaining < available) return new Date(opens.getTime() + remaining);
+    remaining -= available;
+    cursor = new Date(end + (available === 0 ? 1_000 : 0));
+  }
+  return planOpening(plan, site, cursor);
 }

@@ -360,6 +360,10 @@ export class GetWorkOrderHandler implements IQueryHandler<GetWorkOrderQuery> {
             actorId: workOrderStatusHistory.actorId,
             assigneeId: workOrderStatusHistory.assigneeId,
             reason: workOrderStatusHistory.reason,
+            etaMinMinutes: workOrderStatusHistory.etaMinMinutes,
+            etaMaxMinutes: workOrderStatusHistory.etaMaxMinutes,
+            note: workOrderStatusHistory.note,
+            workSummary: workOrderStatusHistory.workSummary,
             occurredAt: workOrderStatusHistory.occurredAt,
           })
           .from(workOrderStatusHistory)

@@ -391,13 +391,19 @@ test(
     assert.ok(acknowledged.acknowledgedAt);
     assert.deepEqual(retry, acknowledged);
     assert.partialDeepStrictEqual(
-      await request(firstTech, `${path}/status`, 'PATCH', 409, { status: 'done' }),
+      await request(firstTech, `${path}/status`, 'PATCH', 409, {
+        status: 'done',
+        workSummary: 'Replaced the damaged outlet.',
+      }),
       { code: 'WORK_ORDER_INVALID_TRANSITION' },
     );
     async function moveThrough(actor: Actor, ...statuses: string[]) {
       for (const status of statuses) {
         assert.partialDeepStrictEqual(
-          await request(actor, `${path}/status`, 'PATCH', 200, { status }),
+          await request(actor, `${path}/status`, 'PATCH', 200, {
+            status,
+            ...(status === 'done' && { workSummary: 'Replaced the damaged outlet.' }),
+          }),
           { status },
         );
       }

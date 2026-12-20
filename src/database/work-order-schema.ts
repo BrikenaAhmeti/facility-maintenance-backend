@@ -47,6 +47,7 @@ export const workOrderEventType = pgEnum('work_order_event_type', [
   'WorkOrderProtectionChanged',
   'WorkOrderOffered',
   'WorkOrderCoverageEscalated',
+  'WorkOrderUrgentOfferEscalated',
 ]);
 
 function dateTime(name: string) {
@@ -98,6 +99,10 @@ export const workOrderStatusHistory = pgTable(
     actorId: text('actor_id').notNull(),
     assigneeId: text('assignee_id'),
     reason: text('reason'),
+    etaMinMinutes: integer('eta_min_minutes'),
+    etaMaxMinutes: integer('eta_max_minutes'),
+    note: text('note'),
+    workSummary: text('work_summary'),
     occurredAt: dateTime('occurred_at').notNull(),
   },
   (table) => [index('status_history_work_order_idx').on(table.workOrderId, table.occurredAt)],
@@ -259,20 +264,31 @@ export const workOrderReceipts = pgTable(
 type WorkOrderEventIds = { workOrderId: string; clientId: string; nodeId: string };
 export type WorkOrderProtection = WorkOrderEventIds & { revision: number; protected: boolean };
 
+export type WorkOrderEventTarget = WorkOrderEventIds & {
+  reporterId: string;
+  previousAssigneeId: string | null;
+  occurredAt: string;
+};
+
+export type WorkOrderChangeDetails = {
+  reason?: string;
+  etaMinMinutes?: number;
+  etaMaxMinutes?: number;
+};
+
 type WorkOrderEventData =
   | WorkOrderEventIds
   | WorkOrderProtection
-  | (WorkOrderEventIds & { recipientIds: string[] })
-  | (WorkOrderEventIds & {
+  | (WorkOrderEventTarget & { recipientIds: string[] })
+  | (WorkOrderEventTarget & {
       team: WorkOrder['team'];
       cityCode: string;
-      reason: 'uncovered_shift' | 'service_hours_unavailable';
+      reason: 'uncovered_shift' | 'service_hours_unavailable' | 'urgent_offer_unanswered';
     })
   | (Omit<WorkOrderRecord, 'id'> &
-      WorkOrderEventIds & {
+      WorkOrderEventTarget &
+      WorkOrderChangeDetails & {
         fromStatus?: WorkOrder['status'];
-        reason?: string;
-        previousAssigneeId?: string | null;
       });
 
 export const workOrderEvents = pgTable('work_order_events', {

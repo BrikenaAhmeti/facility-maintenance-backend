@@ -7,6 +7,8 @@ const allowed = new Set([
   'reported:assigned',
   'reported:cancelled',
   'assigned:in_progress',
+  'assigned:en_route',
+  'en_route:in_progress',
   'assigned:cancelled',
   'in_progress:waiting_parts',
   'in_progress:done',

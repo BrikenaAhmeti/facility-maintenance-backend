@@ -16,6 +16,7 @@ import {
   AddWorkOrderPartHandler,
 } from './work-orders/work-order-entries';
 import { WorkOrderEvents } from './work-orders/work-order-events';
+import { ListWorkOrderOffersHandler } from './work-orders/work-order-offers';
 import {
   GetWorkOrderHandler,
   ListDispatchNoticesHandler,
@@ -41,6 +42,7 @@ import { WorkOrderStorage } from './work-orders/work-order-storage';
     ListSharedWorkOrdersHandler,
     GetWorkOrderHandler,
     ListDispatchNoticesHandler,
+    ListWorkOrderOffersHandler,
     SuggestTechniciansHandler,
     AddWorkOrderLogHandler,
     AddWorkOrderPartHandler,

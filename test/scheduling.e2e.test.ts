@@ -89,7 +89,13 @@ test(
       }
     });
     await migrateTestDatabase(database);
-    await database.insert(slaRules).values({ priority: 'normal', hours: 48 }).onConflictDoNothing();
+    await database
+      .insert(slaRules)
+      .values([
+        { priority: 'normal', hours: 48 },
+        { priority: 'urgent', hours: 2 },
+      ])
+      .onConflictDoNothing();
 
     const sign = async (role: string, orgId: string | null = null) => {
       const id = randomUUID();
@@ -108,8 +114,11 @@ test(
     const foreign = await sign('client_admin', otherOrgId);
     const managed = await sign('client_admin', managedId);
     const platformTechnician = await sign('our_technician');
-    const assigned = randomUUID();
-    const replacement = randomUUID();
+    const originalTechnician = await sign('client_technician', orgId);
+    const substituteTechnician = await sign('client_technician', orgId);
+    const foreignTechnician = await sign('client_technician', otherOrgId);
+    const assigned = originalTechnician.id;
+    const replacement = substituteTechnician.id;
     const outside = randomUUID();
     const platform = platformTechnician.id;
     technicianIds.push(supervisor.id, assigned, replacement, outside, platform);
@@ -208,14 +217,8 @@ test(
     });
     await app.listen(0, '127.0.0.1');
     const base = (await app.getUrl()) + '/api/v1';
-    const request = async <T>(
-      actor: { token: string },
-      path: string,
-      status = 200,
-      method = 'GET',
-      body?: object,
-    ) => {
-      const response = await fetch(base + path, {
+    const send = (actor: { token: string }, path: string, method = 'GET', body?: object) =>
+      fetch(base + path, {
         method,
         headers: {
           Authorization: 'Bearer ' + actor.token,
@@ -224,6 +227,14 @@ test(
         },
         body: body && JSON.stringify(body),
       });
+    const request = async <T>(
+      actor: { token: string },
+      path: string,
+      status = 200,
+      method = 'GET',
+      body?: object,
+    ) => {
+      const response = await send(actor, path, method, body);
       const value = response.status === 204 ? undefined : await response.json();
       assert.equal(response.status, status, JSON.stringify(value));
       return value as T;
@@ -292,13 +303,17 @@ test(
     await request(supervisor, schedules + '/settings', 204, 'PATCH', { notifyAllQualified: true });
     await request(dispatcher, schedules + '/settings', 403, 'PATCH', { notifyAllQualified: true });
 
-    const report = async (actor: { token: string }, nodeId: string) => {
+    const report = async (
+      actor: { token: string },
+      nodeId: string,
+      priority: 'normal' | 'urgent' = 'normal',
+    ) => {
       const order = await request<{ id: string }>(actor, '/work-orders', 201, 'POST', {
         nodeId,
         category: 'electrical',
         title: 'Hallway lights failed',
         description: 'Both stairwell lights are out.',
-        priority: 'normal',
+        priority,
       });
       orderIds.push(order.id);
       return '/work-orders/' + order.id;
@@ -374,6 +389,195 @@ test(
     assert.deepEqual(
       (await notices(dispatcher)).map(({ id, outcome }) => ({ id, outcome })),
       [{ id: orderIds[2], outcome: 'uncovered_shift' }],
+    );
+
+    const history = (id: string) =>
+      database
+        .select()
+        .from(workOrderStatusHistory)
+        .where(eq(workOrderStatusHistory.workOrderId, id))
+        .orderBy(workOrderStatusHistory.sequence);
+    const events = (id: string, type: typeof workOrderEvents.$inferSelect.type) =>
+      database
+        .select()
+        .from(workOrderEvents)
+        .where(
+          and(
+            eq(workOrderEvents.type, type),
+            eq(sql<string>`${workOrderEvents.data}->>'workOrderId'`, id),
+          ),
+        )
+        .orderBy(workOrderEvents.sequence);
+    const dispatchRow = async (id: string) =>
+      (
+        await database
+          .select()
+          .from(workOrderDispatchQueue)
+          .where(eq(workOrderDispatchQueue.workOrderId, id))
+      )[0];
+    const offers = (actor: { token: string }) =>
+      request<{ id: string }[]>(actor, '/work-orders/offers');
+
+    await context.test(
+      'claims once, picks up a substitute after an absence, and claims a reopened job',
+      async () => {
+        context.mock.timers.setTime(midnight.getTime());
+        await request(supervisor, substitute, 204, 'DELETE');
+        await request(supervisor, absence(assigned), 204, 'DELETE');
+        const job = await report(admin, selfNode, 'urgent');
+        const id = orderIds[orderIds.length - 1];
+        assert.deepEqual(await offers(originalTechnician), []);
+        assert.equal(await dispatch.dispatchNext(midnight), true);
+        const [offer] = await offers(originalTechnician);
+        assert.equal(offer.id, id);
+        assert.deepEqual(Object.keys(offer).sort(), [
+          'category',
+          'id',
+          'number',
+          'priority',
+          'title',
+        ]);
+        assert.deepEqual(await offers(substituteTechnician), []);
+        assert.deepEqual(await offers(foreignTechnician), []);
+        await request(foreignTechnician, job + '/claim', 404, 'POST');
+
+        await request(supervisor, absence(assigned), 204, 'PUT');
+        assert.deepEqual(await offers(originalTechnician), []);
+        await request(originalTechnician, job + '/claim', 422, 'POST');
+        await request(supervisor, substitute, 204, 'PUT', { technicianId: replacement });
+        assert.equal((await offers(substituteTechnician))[0]?.id, id);
+
+        const contenders = [supervisor, substituteTechnician];
+        const claims = await Promise.all(
+          contenders.map((actor) => send(actor, job + '/claim', 'POST')),
+        );
+        assert.deepEqual(claims.map(({ status }) => status).sort(), [200, 409]);
+        const winnerIndex = claims.findIndex(({ status }) => status === 200);
+        const winner = contenders[winnerIndex];
+        const other = contenders[1 - winnerIndex];
+        assert.partialDeepStrictEqual(await claims[winnerIndex].json(), {
+          status: 'assigned',
+          assigneeId: winner.id,
+          acknowledgedAt: midnight.toISOString(),
+        });
+        assert.partialDeepStrictEqual(await claims[1 - winnerIndex].json(), {
+          code: 'WORK_ORDER_OFFER_UNAVAILABLE',
+        });
+        assert.deepEqual(await offers(other), []);
+        assert.equal((await dispatchRow(id)).urgentCheckAt, null);
+        await request(winner, job + '/acknowledge', 200, 'POST');
+        assert.deepEqual(
+          (await history(id)).map(({ action }) => action),
+          ['reported', 'assigned', 'acknowledged'],
+        );
+        assert.equal((await events(id, 'WorkOrderAssigned')).length, 1);
+        assert.equal((await events(id, 'WorkOrderAcknowledged')).length, 1);
+
+        const eta = {
+          status: 'en_route',
+          etaMinMinutes: 60,
+          etaMaxMinutes: 180,
+          note: 'Bringing a replacement fitting.',
+        };
+        await request(winner, job + '/status', 400, 'PATCH', { ...eta, etaMaxMinutes: 30 });
+        await request(winner, job + '/status', 200, 'PATCH', eta);
+        await request(winner, job + '/status', 200, 'PATCH', { status: 'in_progress' });
+        await request(winner, job + '/status', 400, 'PATCH', { status: 'done' });
+        const workSummary = 'Replaced the fitting and tested the lights.';
+        await request(winner, job + '/status', 200, 'PATCH', { status: 'done', workSummary });
+        const detail = await request<{ history: (typeof workOrderStatusHistory.$inferSelect)[] }>(
+          admin,
+          job,
+        );
+        assert.partialDeepStrictEqual(
+          detail.history.find(({ toStatus }) => toStatus === 'en_route'),
+          {
+            etaMinMinutes: 60,
+            etaMaxMinutes: 180,
+            note: eta.note,
+          },
+        );
+        assert.equal(
+          detail.history.find(({ toStatus }) => toStatus === 'done')?.workSummary,
+          workSummary,
+        );
+
+        await request(admin, job + '/reopen', 200, 'POST', {
+          reason: 'The lights stopped working again.',
+        });
+        assert.deepEqual(await offers(other), []);
+        assert.equal(await dispatch.dispatchNext(midnight), true);
+        assert.equal((await offers(other))[0]?.id, id);
+        await request(other, job + '/claim', 200, 'POST');
+        const assignments = await events(id, 'WorkOrderAssigned');
+        assert.equal(assignments.length, 2);
+        assert.partialDeepStrictEqual(assignments[1].data, {
+          reporterId: admin.id,
+          clientId: orgId,
+          previousAssigneeId: winner.id,
+          assigneeId: other.id,
+          occurredAt: midnight.toISOString(),
+          fromStatus: 'reopened',
+        });
+        assert.equal((await events(id, 'WorkOrderAcknowledged')).length, 2);
+      },
+    );
+
+    await context.test(
+      'escalates once per cycle after ten paid minutes, skipping a closure',
+      async () => {
+        context.mock.timers.setTime(opening.getTime());
+        await request(dispatcher, absence(platform), 204, 'DELETE');
+        await projections.saveClientAccess({ ...managedClient.access, membershipRevision: 2 });
+        await projections.saveClientPlan({
+          ...managedClient.plan,
+          membershipRevision: 2,
+          hours: [
+            { isoWeekday: 1, opensAt: '06:00:00', closesAt: '06:05:00', timeZone: 'Europe/Tirane' },
+            { isoWeekday: 1, opensAt: '06:20:00', closesAt: '18:00:00', timeZone: 'Europe/Tirane' },
+          ],
+        });
+        const job = await report(managed, managedNode, 'urgent');
+        const id = orderIds[orderIds.length - 1];
+        assert.equal(await dispatch.dispatchNext(opening), true);
+        const deadline = new Date(opening.getTime() + 25 * 60_000);
+        assert.equal((await dispatchRow(id)).urgentCheckAt?.toISOString(), deadline.toISOString());
+        assert.equal(await dispatch.dispatchNext(new Date(opening.getTime() + 10 * 60_000)), false);
+        assert.equal(await dispatch.dispatchNext(new Date(deadline.getTime() - 1)), false);
+        await Promise.all([dispatch.dispatchNext(deadline), dispatch.dispatchNext(deadline)]);
+        assert.equal(await dispatch.dispatchNext(deadline), false);
+        const escalations = await events(id, 'WorkOrderUrgentOfferEscalated');
+        assert.equal(escalations.length, 1);
+        assert.partialDeepStrictEqual(escalations[0].data, {
+          reporterId: managed.id,
+          clientId: managedId,
+          previousAssigneeId: null,
+          occurredAt: deadline.toISOString(),
+          team: 'platform',
+          reason: 'urgent_offer_unanswered',
+        });
+
+        context.mock.timers.setTime(deadline.getTime());
+        await request(platformTechnician, job + '/claim', 200, 'POST');
+        await request(platformTechnician, job + '/status', 200, 'PATCH', { status: 'in_progress' });
+        await request(platformTechnician, job + '/status', 200, 'PATCH', {
+          status: 'done',
+          workSummary: 'Repaired the lights.',
+        });
+        await request(managed, job + '/reopen', 200, 'POST', { reason: 'The repair failed.' });
+        assert.equal(await dispatch.dispatchNext(deadline), true);
+        const nextDeadline = new Date(deadline.getTime() + 10 * 60_000);
+        await Promise.all([
+          dispatch.dispatchNext(nextDeadline),
+          dispatch.dispatchNext(nextDeadline),
+        ]);
+        const reissued = await events(id, 'WorkOrderUrgentOfferEscalated');
+        assert.equal(reissued.length, 2);
+        assert.partialDeepStrictEqual(reissued[1].data, {
+          previousAssigneeId: platform,
+          occurredAt: nextDeadline.toISOString(),
+        });
+      },
     );
 
     await deliver('ClientAccessSnapshot', { ...self.access, membershipRevision: 2 });

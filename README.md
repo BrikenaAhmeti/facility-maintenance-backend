@@ -170,10 +170,19 @@ unknown site or unit scope remain available through the regular work-order route
 creation time and includes the whole UTC day when `to` is a date. The default order is newest
 first. `GET /api/v1/work-orders/:id` includes the work order's history.
 
-Assignment takes `assigneeId`, status updates take `status`, and cancellation requires a nonempty
-`reason`. Suggestions return eligible technicians with a matching skill, ordered by open
-assignments. Redis scores refresh from current work orders when suggestions are requested.
-Reporting or reopening emits `WorkOrderOpened`. Marking work done or cancelling emits `WorkOrderClosed`.
+Assignment takes `assigneeId` and cancellation requires a nonempty `reason`. Suggestions return
+eligible technicians in order of open assignments. Redis scores refresh from current work orders
+when suggestions are requested.
+
+`GET /api/v1/work-orders/offers` lists up to 25 current offers the technician can claim.
+`POST /api/v1/work-orders/:id/claim` assigns and acknowledges an offer in one transaction.
+An offer that has already been taken returns 409. An unanswered urgent offer emits
+`WorkOrderUrgentOfferEscalated` after ten minutes of paid service time per offer cycle.
+
+`PATCH /api/v1/work-orders/:id/status` accepts `status: "en_route"` with `etaMinMinutes`,
+`etaMaxMinutes` and `note`. `status: "done"` requires `workSummary`. The work-order history
+includes those details. Reporting or reopening emits `WorkOrderOpened`. Marking work done or
+cancelling emits `WorkOrderClosed`.
 
 Assigned technicians can add time at `POST /api/v1/work-orders/:id/logs` with `minutes` and `note`
 and record parts at `POST /api/v1/work-orders/:id/parts` with `name`, `quantity` and `unitPrice`.

@@ -77,11 +77,17 @@ export const workOrderDispatchQueue = pgTable(
     readyAt: timestamp('ready_at', { withTimezone: true }).notNull(),
     outcome: text('outcome').$type<'offered' | 'uncovered_shift' | 'service_hours_unavailable'>(),
     recipientIds: text('recipient_ids').array().default([]).notNull(),
+    offeredAt: timestamp('offered_at', { withTimezone: true }),
+    urgentCheckAt: timestamp('urgent_check_at', { withTimezone: true }),
+    urgentEscalatedAt: timestamp('urgent_escalated_at', { withTimezone: true }),
   },
   (table) => [
     index('work_order_dispatch_ready_idx')
       .on(table.readyAt)
       .where(sql`${table.outcome} is null`),
+    index('work_order_dispatch_urgent_idx')
+      .on(table.urgentCheckAt)
+      .where(sql`${table.urgentCheckAt} is not null`),
   ],
 );
 

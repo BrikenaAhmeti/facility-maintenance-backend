@@ -44,6 +44,7 @@ import {
   AddWorkOrderPartCommand,
   type WorkOrderImage,
 } from './work-order-entries';
+import { ListWorkOrderOffersQuery } from './work-order-offers';
 import {
   GetWorkOrderQuery,
   ListDispatchNoticesQuery,
@@ -102,6 +103,13 @@ export class WorkOrderController {
     return this.queries.execute(new ListDispatchNoticesQuery(user));
   }
 
+  @Get('offers')
+  @Roles(...workOrderTechnicianRoles)
+  @Header('Cache-Control', 'no-store')
+  offers(@CurrentUser() user: AuthenticatedUser) {
+    return this.queries.execute(new ListWorkOrderOffersQuery(user));
+  }
+
   @Get(':id')
   @Header('Cache-Control', 'no-store')
   get(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
@@ -137,15 +145,22 @@ export class WorkOrderController {
     return this.commands.execute(new ChangeWorkOrderCommand(user, id, { type: 'acknowledged' }));
   }
 
+  @Post(':id/claim')
+  @Roles(...workOrderTechnicianRoles)
+  @HttpCode(HttpStatus.OK)
+  claim(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.commands.execute(new ChangeWorkOrderCommand(user, id, { type: 'claimed' }));
+  }
+
   @Patch(':id/status')
   @Roles(...workOrderTechnicianRoles)
   updateStatus(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() { status }: UpdateWorkOrderStatusDto,
+    @Body() input: UpdateWorkOrderStatusDto,
   ) {
     return this.commands.execute(
-      new ChangeWorkOrderCommand(user, id, { type: 'status_changed', status }),
+      new ChangeWorkOrderCommand(user, id, { type: 'status_changed', input }),
     );
   }
 

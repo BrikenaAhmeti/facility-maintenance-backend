@@ -161,6 +161,42 @@ export class AssignWorkOrderDto {
 export class UpdateWorkOrderStatusDto {
   @IsIn(technicianWorkOrderStatuses)
   status!: (typeof technicianWorkOrderStatuses)[number];
+
+  @ValidateIf(
+    (input: UpdateWorkOrderStatusDto, value: unknown) =>
+      input.status === 'en_route' || value !== undefined,
+  )
+  @IsInt()
+  @Min(0)
+  @Max(2_147_483_647)
+  etaMinMinutes?: number;
+
+  @ValidateIf(
+    (input: UpdateWorkOrderStatusDto, value: unknown) =>
+      input.status === 'en_route' || value !== undefined,
+  )
+  @IsInt()
+  @Min(0)
+  @Max(2_147_483_647)
+  etaMaxMinutes?: number;
+
+  @ValidateIf(
+    (input: UpdateWorkOrderStatusDto, value: unknown) =>
+      input.status === 'en_route' || value !== undefined,
+  )
+  @Transform(trim)
+  @IsString()
+  @Length(1, 1000)
+  note?: string;
+
+  @ValidateIf(
+    (input: UpdateWorkOrderStatusDto, value: unknown) =>
+      input.status === 'done' || value !== undefined,
+  )
+  @Transform(trim)
+  @IsString()
+  @Length(1, 5000)
+  workSummary?: string;
 }
 
 export class WorkOrderReasonDto {

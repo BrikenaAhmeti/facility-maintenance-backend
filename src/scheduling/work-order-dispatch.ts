@@ -4,7 +4,7 @@ import {
   type OnApplicationBootstrap,
   type OnModuleDestroy,
 } from '@nestjs/common';
-import { and, count, eq, inArray, isNull, lte } from 'drizzle-orm';
+import { and, count, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { Database, type DatabaseTransaction } from '../database/database';
 import {
   clientAccessProjections,
@@ -15,17 +15,16 @@ import {
 import { workOrderDispatchQueue } from '../database/schedule-schema';
 import { workOrderEvents, workOrders, type WorkOrder } from '../database/work-order-schema';
 import { currentPaidPlan, hasClientAccess } from '../work-orders/work-order-coverage';
-import { openWorkOrderStatuses } from '../work-orders/work-order-status';
-import { localTime, planOpening } from './schedule-calendar';
+import { previousWorkOrderAssignee, workOrderEventTarget } from '../work-orders/work-order-events';
+import { isClaimableWorkOrder, openWorkOrderStatuses } from '../work-orders/work-order-status';
+import { afterPaidMinutes, localTime, planOpening } from './schedule-calendar';
 import { notifyAllQualified, scheduledWork } from './schedule-store';
 import { cityCode, lockSchedule } from './schedule-team';
 
-export async function dispatchEligibility(
-  transaction: DatabaseTransaction,
-  order: WorkOrder,
-  now: Date,
-  lock = false,
-) {
+const urgentResponseMinutes = 10;
+const retryDelayMs = 60_000;
+
+async function readDispatchPolicy(transaction: DatabaseTransaction, order: WorkOrder, now: Date) {
   const [state] = await transaction
     .select({
       access: clientAccessProjections.snapshot,
@@ -64,11 +63,29 @@ export async function dispatchEligibility(
   const city = siteCity ? (siteCity.cityCode ?? '') : cityCode(site.city);
   const opening = planOpening(plan, site, now);
   const team = orgId ? ('client' as const) : ('platform' as const);
-  if (!city || !opening || opening > now) return { team, city, opening, technicians: [] };
+  return { access: state.access, city, opening, orgId, plan, site, team };
+}
+
+export async function dispatchEligibility(
+  transaction: DatabaseTransaction,
+  order: WorkOrder,
+  now: Date,
+  {
+    lock = false,
+    roster,
+  }: {
+    lock?: boolean;
+    roster?: Awaited<ReturnType<typeof scheduledWork>>;
+  } = {},
+) {
+  const policy = await readDispatchPolicy(transaction, order, now);
+  if (!policy) return;
+  const { city, opening, orgId } = policy;
+  if (!city || !opening || opening > now) return { ...policy, technicians: [] };
   if (lock) await lockSchedule(transaction, orgId);
 
   const { date, minute } = localTime(now);
-  const { occurrences, technicians } = await scheduledWork(transaction, orgId, date, 1);
+  const { occurrences, technicians } = roster ?? (await scheduledWork(transaction, orgId, date, 1));
   const onDuty = new Set(
     occurrences
       .filter(
@@ -81,9 +98,7 @@ export async function dispatchEligibility(
       .map(({ effectiveId }) => effectiveId),
   );
   return {
-    team,
-    city,
-    opening,
+    ...policy,
     technicians: technicians.filter(
       (technician) =>
         onDuty.has(technician.userId) &&
@@ -114,8 +129,22 @@ export function queueWorkOrderDispatch(
     .values({ workOrderId, readyAt })
     .onConflictDoUpdate({
       target: workOrderDispatchQueue.workOrderId,
-      set: { readyAt, outcome: null, recipientIds: [] },
+      set: {
+        readyAt,
+        outcome: null,
+        recipientIds: [],
+        offeredAt: null,
+        urgentCheckAt: null,
+        urgentEscalatedAt: null,
+      },
     });
+}
+
+export function stopUrgentOfferCheck(transaction: DatabaseTransaction, workOrderId: string) {
+  return transaction
+    .update(workOrderDispatchQueue)
+    .set({ urgentCheckAt: null })
+    .where(eq(workOrderDispatchQueue.workOrderId, workOrderId));
 }
 
 @Injectable()
@@ -155,28 +184,54 @@ export class WorkOrderDispatch implements OnApplicationBootstrap, OnModuleDestro
         .from(workOrderDispatchQueue)
         .innerJoin(workOrders, eq(workOrders.id, workOrderDispatchQueue.workOrderId))
         .where(
-          and(isNull(workOrderDispatchQueue.outcome), lte(workOrderDispatchQueue.readyAt, now)),
+          or(
+            and(isNull(workOrderDispatchQueue.outcome), lte(workOrderDispatchQueue.readyAt, now)),
+            lte(workOrderDispatchQueue.urgentCheckAt, now),
+          ),
         )
-        .orderBy(workOrderDispatchQueue.readyAt, workOrderDispatchQueue.workOrderId)
+        .orderBy(
+          sql`coalesce(${workOrderDispatchQueue.urgentCheckAt}, ${workOrderDispatchQueue.readyAt})`,
+          workOrderDispatchQueue.workOrderId,
+        )
         .limit(1)
         .for('update', { of: workOrders, skipLocked: true });
       if (!entry) return false;
 
       const { order } = entry;
       const row = eq(workOrderDispatchQueue.workOrderId, order.id);
-      if (order.status !== 'reported' && order.status !== 'reopened') {
-        await transaction.delete(workOrderDispatchQueue).where(row);
+      const [queued] = await transaction.select().from(workOrderDispatchQueue).where(row);
+      if (!queued) return true;
+      const ready = queued.outcome === null && queued.readyAt <= now;
+      const urgent =
+        queued.outcome === 'offered' && queued.urgentCheckAt && queued.urgentCheckAt <= now;
+      if (!ready && !urgent) return true;
+      if (!isClaimableWorkOrder(order.status) || order.assigneeId || order.acknowledgedAt) {
+        if (ready) await transaction.delete(workOrderDispatchQueue).where(row);
+        else await stopUrgentOfferCheck(transaction, order.id);
         return true;
       }
 
-      const eligibility = await dispatchEligibility(transaction, order, now, true);
+      if (urgent) {
+        if (order.priority === 'urgent' && queued.offeredAt && !queued.urgentEscalatedAt) {
+          await this.escalateUrgentOffer(transaction, order, queued.offeredAt, now);
+        } else {
+          await stopUrgentOfferCheck(transaction, order.id);
+        }
+        return true;
+      }
+
+      const eligibility = await dispatchEligibility(transaction, order, now, { lock: true });
       if (!eligibility || (eligibility.opening && eligibility.opening > now)) {
-        const readyAt = eligibility?.opening ?? new Date(now.getTime() + 60_000);
+        const readyAt = eligibility?.opening ?? new Date(now.getTime() + retryDelayMs);
         await queueWorkOrderDispatch(transaction, order.id, readyAt);
         return true;
       }
 
-      const ids = { workOrderId: order.id, clientId: order.clientId, nodeId: order.nodeId };
+      const target = workOrderEventTarget(
+        order,
+        now,
+        await previousWorkOrderAssignee(transaction, order),
+      );
       const { team, city, opening, technicians } = eligibility;
       if (technicians.length) {
         const candidates = technicians.map(({ userId }) => userId);
@@ -194,22 +249,70 @@ export class WorkOrderDispatch implements OnApplicationBootstrap, OnModuleDestro
         await transaction.insert(workOrderEvents).values({
           type: 'WorkOrderOffered',
           occurredAt: now,
-          data: { ...ids, recipientIds },
+          data: { ...target, recipientIds },
         });
+        const urgentCheckAt =
+          order.priority === 'urgent'
+            ? afterPaidMinutes(eligibility.plan, eligibility.site, now, urgentResponseMinutes)
+            : null;
         await transaction
           .update(workOrderDispatchQueue)
-          .set({ outcome: 'offered', recipientIds })
+          .set({ outcome: 'offered', recipientIds, offeredAt: now, urgentCheckAt })
           .where(row);
       } else {
         const reason = opening ? 'uncovered_shift' : 'service_hours_unavailable';
         await transaction.insert(workOrderEvents).values({
           type: 'WorkOrderCoverageEscalated',
           occurredAt: now,
-          data: { ...ids, team, cityCode: city, reason },
+          data: { ...target, team, cityCode: city, reason },
         });
         await transaction.update(workOrderDispatchQueue).set({ outcome: reason }).where(row);
       }
       return true;
     });
+  }
+
+  private async escalateUrgentOffer(
+    transaction: DatabaseTransaction,
+    order: WorkOrder,
+    offeredAt: Date,
+    now: Date,
+  ) {
+    const policy = await readDispatchPolicy(transaction, order, now);
+    const deadline =
+      policy && afterPaidMinutes(policy.plan, policy.site, offeredAt, urgentResponseMinutes);
+    const row = eq(workOrderDispatchQueue.workOrderId, order.id);
+    if (!policy?.opening || !deadline || policy.opening > now || deadline > now) {
+      const nextCheck = Math.max(policy?.opening?.getTime() ?? 0, deadline?.getTime() ?? 0);
+      await transaction
+        .update(workOrderDispatchQueue)
+        .set({
+          urgentCheckAt: new Date(
+            nextCheck > now.getTime() ? nextCheck : now.getTime() + retryDelayMs,
+          ),
+        })
+        .where(row);
+      return;
+    }
+
+    const target = workOrderEventTarget(
+      order,
+      now,
+      await previousWorkOrderAssignee(transaction, order),
+    );
+    await transaction.insert(workOrderEvents).values({
+      type: 'WorkOrderUrgentOfferEscalated',
+      occurredAt: now,
+      data: {
+        ...target,
+        team: policy.team,
+        cityCode: policy.city,
+        reason: 'urgent_offer_unanswered',
+      },
+    });
+    await transaction
+      .update(workOrderDispatchQueue)
+      .set({ urgentEscalatedAt: now, urgentCheckAt: null })
+      .where(row);
   }
 }
