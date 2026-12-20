@@ -184,6 +184,12 @@ An offer that has already been taken returns 409. An unanswered urgent offer emi
 includes those details. Reporting or reopening emits `WorkOrderOpened`. Marking work done or
 cancelling emits `WorkOrderClosed`.
 
+`GET /api/v1/work-orders/:id/messages` returns the private thread newest first with `page` and
+`pageSize`. The reporter, owning client admins and current assignee can read and post messages.
+`POST /api/v1/work-orders/:id/messages` takes plain `text` and a UUID `clientMessageId`. Retrying
+the same message ID and text as the same sender returns the existing message. Reopening keeps the
+thread. Time-log notes are stored separately.
+
 Assigned technicians can add time at `POST /api/v1/work-orders/:id/logs` with `minutes` and `note`
 and record parts at `POST /api/v1/work-orders/:id/parts` with `name`, `quantity` and `unitPrice`.
 Minutes and quantity are positive integers. Unit prices support up to two decimal places.

@@ -14,7 +14,11 @@ import {
   ValidateBy,
   ValidateIf,
 } from 'class-validator';
-import { workOrderAttachmentKind, workOrderPriority } from '../database/work-order-schema';
+import {
+  maxWorkOrderMessageLength,
+  workOrderAttachmentKind,
+  workOrderPriority,
+} from '../database/work-order-schema';
 import {
   technicianWorkOrderStatuses,
   workOrderStatuses,
@@ -86,7 +90,7 @@ export class ReportWorkOrderDto {
   priority: WorkOrderPriority = 'normal';
 }
 
-export class ListWorkOrdersDto {
+export class WorkOrderPaginationDto {
   @Transform(queryInteger)
   @IsInt()
   @Min(1)
@@ -98,7 +102,9 @@ export class ListWorkOrdersDto {
   @Min(1)
   @Max(100)
   pageSize = 20;
+}
 
+export class ListWorkOrdersDto extends WorkOrderPaginationDto {
   @IsOptional()
   @IsIn(workOrderStatuses)
   status?: WorkOrderStatus;
@@ -216,6 +222,27 @@ export class AddWorkOrderLogDto {
   @IsString()
   @Length(1, 5000)
   note!: string;
+}
+
+export class PostWorkOrderMessageDto {
+  @Transform(normalizeUuid)
+  @IsUUID()
+  clientMessageId!: string;
+
+  @Transform(trim)
+  @IsString()
+  @Length(1, maxWorkOrderMessageLength)
+  @ValidateBy({
+    name: 'plainText',
+    validator: {
+      validate: (value: unknown) =>
+        typeof value === 'string' &&
+        !/[\p{Cc}\p{Cs}]/u.test(value.replace(/[\t\r\n]/g, '')) &&
+        !/<(?:\/?[a-z][\w:-]*(?:\s[^<>]*|\/)?>|!|\?)/iu.test(value),
+      defaultMessage: () => 'Message must be plain text',
+    },
+  })
+  text!: string;
 }
 
 export class AddWorkOrderPartDto {

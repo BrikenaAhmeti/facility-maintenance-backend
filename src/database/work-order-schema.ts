@@ -11,6 +11,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { LocationSegment } from '../projections/projection-events';
@@ -48,6 +49,7 @@ export const workOrderEventType = pgEnum('work_order_event_type', [
   'WorkOrderOffered',
   'WorkOrderCoverageEscalated',
   'WorkOrderUrgentOfferEscalated',
+  'WorkOrderMessagePosted',
 ]);
 
 function dateTime(name: string) {
@@ -123,6 +125,35 @@ export const workOrderLogs = pgTable(
   (table) => [
     check('work_order_logs_minutes_positive', sql`${table.minutes} > 0`),
     index('work_order_logs_order_idx').on(table.workOrderId, table.createdAt),
+  ],
+);
+
+export const maxWorkOrderMessageLength = 2000;
+
+export const workOrderMessages = pgTable(
+  'work_order_messages',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    sequence: bigserial('sequence', { mode: 'number' }).notNull(),
+    workOrderId: uuid('work_order_id')
+      .notNull()
+      .references(() => workOrders.id, { onDelete: 'cascade' }),
+    authorId: text('author_id').notNull(),
+    clientMessageId: uuid('client_message_id').notNull(),
+    text: text('text').notNull(),
+    createdAt: dateTime('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('work_order_messages_thread_idx').on(table.workOrderId, table.sequence),
+    uniqueIndex('work_order_messages_client_message_idx').on(
+      table.workOrderId,
+      table.authorId,
+      table.clientMessageId,
+    ),
+    check(
+      'work_order_messages_text_length',
+      sql`char_length(${table.text}) between 1 and ${sql.raw(String(maxWorkOrderMessageLength))}`,
+    ),
   ],
 );
 
@@ -279,6 +310,7 @@ export type WorkOrderChangeDetails = {
 type WorkOrderEventData =
   | WorkOrderEventIds
   | WorkOrderProtection
+  | (WorkOrderEventIds & { messageId: string; authorId: string; participantIds: string[] })
   | (WorkOrderEventTarget & { recipientIds: string[] })
   | (WorkOrderEventTarget & {
       team: WorkOrder['team'];

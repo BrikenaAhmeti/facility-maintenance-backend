@@ -34,8 +34,10 @@ import {
   AddWorkOrderPartDto,
   AssignWorkOrderDto,
   ListWorkOrdersDto,
+  PostWorkOrderMessageDto,
   ReportWorkOrderDto,
   UpdateWorkOrderStatusDto,
+  WorkOrderPaginationDto,
   WorkOrderReasonDto,
 } from './work-order-dto';
 import {
@@ -44,6 +46,7 @@ import {
   AddWorkOrderPartCommand,
   type WorkOrderImage,
 } from './work-order-entries';
+import { ListWorkOrderMessagesQuery, PostWorkOrderMessageCommand } from './work-order-messages';
 import { ListWorkOrderOffersQuery } from './work-order-offers';
 import {
   GetWorkOrderQuery,
@@ -114,6 +117,26 @@ export class WorkOrderController {
   @Header('Cache-Control', 'no-store')
   get(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.queries.execute(new GetWorkOrderQuery(user, id));
+  }
+
+  @Get(':id/messages')
+  @Header('Cache-Control', 'no-store')
+  messages(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() pagination: WorkOrderPaginationDto,
+  ) {
+    return this.queries.execute(new ListWorkOrderMessagesQuery(user, id, pagination));
+  }
+
+  @Post(':id/messages')
+  @Header('Cache-Control', 'no-store')
+  postMessage(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: PostWorkOrderMessageDto,
+  ) {
+    return this.commands.execute(new PostWorkOrderMessageCommand(user, id, input));
   }
 
   @Patch(':id/assignment')

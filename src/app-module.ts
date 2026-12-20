@@ -16,6 +16,10 @@ import {
   AddWorkOrderPartHandler,
 } from './work-orders/work-order-entries';
 import { WorkOrderEvents } from './work-orders/work-order-events';
+import {
+  ListWorkOrderMessagesHandler,
+  PostWorkOrderMessageHandler,
+} from './work-orders/work-order-messages';
 import { ListWorkOrderOffersHandler } from './work-orders/work-order-offers';
 import {
   GetWorkOrderHandler,
@@ -47,6 +51,8 @@ import { WorkOrderStorage } from './work-orders/work-order-storage';
     AddWorkOrderLogHandler,
     AddWorkOrderPartHandler,
     AddWorkOrderAttachmentHandler,
+    ListWorkOrderMessagesHandler,
+    PostWorkOrderMessageHandler,
     WorkOrderEvents,
     WorkOrderStorage,
   ],

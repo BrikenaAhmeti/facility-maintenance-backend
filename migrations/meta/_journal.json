@@ -64,6 +64,13 @@
       "when": 1797783076749,
       "tag": "0008_claim-work-orders",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797786188743,
+      "tag": "0009_work-order-messages",
+      "breakpoints": true
     }
   ]
 }

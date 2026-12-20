@@ -95,9 +95,12 @@ export async function requireWorkOrder(
     .from(workOrders)
     .where(and(eq(workOrders.id, id), workOrderScope(user, allowSupervising)));
   const [order] = await (lock ? query.for('update') : query);
-  if (!order)
-    throw new NotFoundException({ code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' });
+  if (!order) throw workOrderNotFound();
   return order;
+}
+
+export function workOrderNotFound() {
+  return new NotFoundException({ code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' });
 }
 
 export async function assignmentTeam(
@@ -127,12 +130,16 @@ export async function assignmentTeam(
   throw new ForbiddenException('Technician assignment is forbidden for this work order');
 }
 
-export function requireAssignedTechnician(user: AuthenticatedUser, order: WorkOrder) {
+export function isAssignedTechnician(user: AuthenticatedUser, order: WorkOrder) {
   const allowedRole =
     order.team === 'platform'
       ? user.roles.includes('our_technician')
       : user.roles.includes('client_technician') && user.orgId === order.clientId;
-  if (order.assigneeId !== user.sub || !allowedRole) {
+  return order.assigneeId === user.sub && allowedRole;
+}
+
+export function requireAssignedTechnician(user: AuthenticatedUser, order: WorkOrder) {
+  if (!isAssignedTechnician(user, order)) {
     throw new ForbiddenException('Only the assigned technician can update this work order');
   }
 }
