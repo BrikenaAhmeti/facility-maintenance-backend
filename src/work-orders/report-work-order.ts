@@ -2,6 +2,7 @@ import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Command, CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
 import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
+import { DashboardCache } from '../dashboard/dashboard-cache';
 import { Database, type DatabaseTransaction } from '../database/database';
 import {
   clientAccessProjections,
@@ -66,6 +67,7 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
   constructor(
     private readonly database: Database,
     private readonly redis: RedisClient,
+    private readonly dashboard: DashboardCache,
   ) {}
 
   async execute(command: ReportWorkOrderCommand): Promise<WorkOrderReport> {
@@ -77,24 +79,31 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
     const cached = await this.redis.get(key).catch(() => null);
     if (cached !== null) return JSON.parse(cached) as WorkOrderReport;
 
-    const { response, expiresAt } = await this.database.client.transaction(async (transaction) => {
-      await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
-      const now = new Date();
-      const [previous] = await transaction
-        .select()
-        .from(workOrderReceipts)
-        .where(and(eq(workOrderReceipts.key, key), gt(workOrderReceipts.expiresAt, now)));
-      if (previous) return previous;
+    const { response, expiresAt, clientId } = await this.database.client.transaction(
+      async (transaction) => {
+        await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+        const now = new Date();
+        const [previous] = await transaction
+          .select()
+          .from(workOrderReceipts)
+          .where(and(eq(workOrderReceipts.key, key), gt(workOrderReceipts.expiresAt, now)));
+        if (previous) return { ...previous, clientId: null };
 
-      const response = await this.report(transaction, command, now);
-      const expiresAt = new Date(Date.now() + 24 * hourMs);
-      await transaction
-        .insert(workOrderReceipts)
-        .values({ key, response, expiresAt })
-        .onConflictDoUpdate({ target: workOrderReceipts.key, set: { response, expiresAt } });
-      return { response, expiresAt };
-    });
+        const response = await this.report(transaction, command, now);
+        const expiresAt = new Date(Date.now() + 24 * hourMs);
+        await transaction
+          .insert(workOrderReceipts)
+          .values({ key, response, expiresAt })
+          .onConflictDoUpdate({ target: workOrderReceipts.key, set: { response, expiresAt } });
+        return {
+          response,
+          expiresAt,
+          clientId: response.status === 201 ? response.body.clientId : null,
+        };
+      },
+    );
 
+    if (clientId) await this.dashboard.invalidate(clientId);
     if (expiresAt.getTime() > Date.now()) {
       await this.redis
         .set(key, JSON.stringify(response), 'PXAT', expiresAt.getTime(), 'NX')

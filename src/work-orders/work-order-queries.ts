@@ -1,8 +1,4 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  ServiceUnavailableException,
-} from '@nestjs/common';
+import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import { Query, QueryHandler, type IQueryHandler } from '@nestjs/cqrs';
 import {
   and,
@@ -11,12 +7,8 @@ import {
   count,
   desc,
   eq,
-  gte,
-  ilike,
   inArray,
   isNull,
-  lt,
-  lte,
   ne,
   or,
   sql,
@@ -44,7 +36,7 @@ import type { AuthenticatedUser } from '../shared/auth-decorators';
 import { RedisClient } from '../shared/redis-client';
 import { dispatchEligibility, technicianWorkload } from '../scheduling/work-order-dispatch';
 import { canScheduleClient, technicianScope } from '../scheduling/schedule-team';
-import { assignmentTeam, requireWorkOrder, workOrderScope } from './work-order-access';
+import { assignmentTeam, requireWorkOrder } from './work-order-access';
 import { activeClientMember, currentPaidPlan, siteRoot, siteRootJoin } from './work-order-coverage';
 import type { ListWorkOrdersDto } from './work-order-dto';
 import type {
@@ -52,10 +44,15 @@ import type {
   WorkOrderLogRecord,
   WorkOrderPartRecord,
 } from './work-order-entries';
+import { normalizeWorkOrderFilters, readWorkOrders } from './work-order-filters';
 import { WorkOrderStorage } from './work-order-storage';
 
 type WorkOrderPage = {
-  data: WorkOrderRecord[];
+  data: (WorkOrderRecord & {
+    city: string | null;
+    siteRef: string | null;
+    elapsedMinutes: number;
+  })[];
   meta: { page: number; pageSize: number; total: number; totalPages: number };
 };
 
@@ -75,39 +72,6 @@ type SuggestedTechnician = Pick<
   openJobs: number;
 };
 
-function workOrderFilters(user: AuthenticatedUser, filters: ListWorkOrdersDto) {
-  const { status, priority, category, assigneeId, reporterId, nodeId, search, from, to } = filters;
-  const start = from ? new Date(from) : undefined;
-  const end = to ? new Date(to) : undefined;
-  const endOfDay = to?.length === 10;
-  if (end && endOfDay) end.setUTCDate(end.getUTCDate() + 1);
-  if (start && end && (endOfDay ? start >= end : start > end)) {
-    throw new BadRequestException({
-      code: 'WORK_ORDER_INVALID_DATE_RANGE',
-      message: 'from must be on or before to',
-    });
-  }
-  const pattern = search ? `%${search.replace(/[\\%_]/g, '\\$&')}%` : undefined;
-  return and(
-    workOrderScope(user, true),
-    status ? eq(workOrders.status, status) : undefined,
-    priority ? eq(workOrders.priority, priority) : undefined,
-    category ? eq(workOrders.category, category) : undefined,
-    assigneeId ? eq(workOrders.assigneeId, assigneeId) : undefined,
-    reporterId ? eq(workOrders.reporterId, reporterId) : undefined,
-    nodeId ? eq(workOrders.nodeId, nodeId) : undefined,
-    start ? gte(workOrders.createdAt, start) : undefined,
-    end ? (endOfDay ? lt(workOrders.createdAt, end) : lte(workOrders.createdAt, end)) : undefined,
-    pattern
-      ? or(
-          ilike(workOrders.number, pattern),
-          ilike(workOrders.title, pattern),
-          ilike(workOrders.description, pattern),
-        )
-      : undefined,
-  );
-}
-
 export class ListWorkOrdersQuery extends Query<WorkOrderPage> {
   constructor(
     readonly user: AuthenticatedUser,
@@ -122,32 +86,38 @@ export class ListWorkOrdersHandler implements IQueryHandler<ListWorkOrdersQuery>
   constructor(private readonly database: Database) {}
 
   execute({ user, filters }: ListWorkOrdersQuery) {
-    const where = workOrderFilters(user, filters);
-    const { page, pageSize, sortBy, sortOrder } = filters;
+    const { page, pageSize, sortBy, sortOrder, ...requestFilters } = filters;
     const sort = sortOrder === 'asc' ? asc : desc;
-    const orderBy =
-      sortBy === 'assignment'
-        ? [
-            sort(sql`${workOrders.assigneeId} is not null`),
-            desc(workOrders.createdAt),
-            desc(workOrders.id),
-          ]
-        : [sort(workOrders[sortBy]), sort(workOrders.id)];
+    const scoped = normalizeWorkOrderFilters(user, requestFilters);
     return this.database.client.transaction(
       async (transaction) => {
+        const filtered = readWorkOrders(transaction, user, scoped, new Date());
+        const orderBy =
+          sortBy === 'assignment'
+            ? [
+                sort(sql`${filtered.assigneeId} is not null`),
+                desc(filtered.createdAt),
+                desc(filtered.id),
+              ]
+            : [sort(filtered[sortBy]), sort(filtered.id)];
         const [{ total }] = await transaction
+          .with(filtered)
           .select({ total: count() })
-          .from(workOrders)
-          .where(where);
+          .from(filtered);
         const orders = await transaction
+          .with(filtered)
           .select()
-          .from(workOrders)
-          .where(where)
+          .from(filtered)
           .orderBy(...orderBy)
           .limit(pageSize)
           .offset((page - 1) * pageSize);
         return {
-          data: orders.map(workOrderRecord),
+          data: orders.map((order) => ({
+            ...workOrderRecord(order),
+            siteRef: order.reportedSiteRef,
+            city: order.city,
+            elapsedMinutes: Math.round(order.elapsedMinutes * 100) / 100,
+          })),
           meta: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
         };
       },

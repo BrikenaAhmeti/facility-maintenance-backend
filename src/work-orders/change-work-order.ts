@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Command, CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
 import { eq, sql } from 'drizzle-orm';
+import { DashboardCache } from '../dashboard/dashboard-cache';
 import { Database, type DatabaseTransaction } from '../database/database';
 import {
   workOrderRecord,
@@ -101,17 +102,20 @@ export class ChangeWorkOrderCommand extends Command<WorkOrderRecord> {
 
 @CommandHandler(ChangeWorkOrderCommand)
 export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCommand> {
-  constructor(private readonly database: Database) {}
+  constructor(
+    private readonly database: Database,
+    private readonly dashboard: DashboardCache,
+  ) {}
 
-  execute({ user, id, change }: ChangeWorkOrderCommand) {
-    return this.database.client.transaction(async (transaction) => {
+  async execute({ user, id, change }: ChangeWorkOrderCommand) {
+    const { order, changed } = await this.database.client.transaction(async (transaction) => {
       const order =
         change.type === 'claimed'
           ? await lockWorkOrderOffer(transaction, user, id)
           : await requireWorkOrder(transaction, user, id, true, change.type === 'assigned');
       const now = new Date();
       const fields = await this.change(transaction, user, order, change, now);
-      if (!fields) return workOrderRecord(order);
+      if (!fields) return { order, changed: false };
 
       const reason = 'reason' in change ? change.reason : undefined;
       const assigned = change.type === 'assigned' || change.type === 'claimed';
@@ -153,8 +157,10 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
       if (change.type === 'reopened') await queueWorkOrderDispatch(transaction, saved.id, now);
       if (assigned || change.type === 'cancelled')
         await stopUrgentOfferCheck(transaction, saved.id);
-      return workOrderRecord(saved);
+      return { order: saved, changed: true };
     });
+    if (changed) await this.dashboard.invalidate(order.clientId);
+    return workOrderRecord(order);
   }
 
   private async change(

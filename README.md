@@ -165,10 +165,31 @@ events.
 Each entry includes the work order number, place, category and status. Existing reports with
 unknown site or unit scope remain available through the regular work-order routes.
 
-`GET /api/v1/work-orders` accepts `status`, `priority`, `category`, `assigneeId`, `nodeId`,
-`from`, `to`, `search`, `sortBy`, `sortOrder`, `page` and `pageSize`. The date range filters
-creation time and includes the whole UTC day when `to` is a date. The default order is newest
-first. `GET /api/v1/work-orders/:id` includes the work order's history.
+`GET /api/v1/work-orders` accepts `status`, `priority`, `category`, `city`, `siteRef`, `clientId`,
+`reporterId`, `assigneeId`, `assigneeIds`, `nodeId`, `search` and `mode`. Pass `assigneeIds` as
+comma-separated IDs or repeat the query parameter. Choose `day=YYYY-MM-DD`, `month=YYYY-MM`,
+`year=YYYY` or a `from` and `to` range. These filters use the report's creation time.
+Calendar dates use Europe/Tirane, including the full day for a date-only `to`. Timestamps with
+explicit offsets also work in ranges.
+
+Use `minElapsedMinutes` and `maxElapsedMinutes` to filter elapsed time. Time starts when the
+report is created and ends at its latest completion or cancellation. Open and reopened work
+orders use the current time. Lists include the site reference, city code and elapsed minutes.
+They can be sorted with `sortBy` and `sortOrder` and paged with `page` and `pageSize`. The
+default order is newest first. `GET /api/v1/work-orders/:id` includes the work order's history.
+
+`GET /api/v1/dashboard/summary` and `GET /api/v1/dashboard/technicians` use the same filters
+for platform and client admins. The work-order list and both dashboard routes default platform
+admins to `mode=managed`. They can use `mode=self` or `mode=all`. Client admins see their own
+organization's work orders.
+
+The dashboard counts overdue and urgent orders among open work. Workload counts open assigned
+orders. The first acknowledgement uses the earliest acknowledgement in the history. Completion
+averages use the latest transition to done for orders currently done or confirmed. Technician
+counts follow current assignments, and timing metrics follow the technician who took the action.
+Dashboards cache responses in Redis for up to 30 seconds per user, role, organization and filter
+set. Work-order changes and relevant projection updates invalidate results for the affected
+client and for queries across clients.
 
 Assignment takes `assigneeId` and cancellation requires a nonempty `reason`. Suggestions return
 eligible technicians in order of open assignments. Redis scores refresh from current work orders

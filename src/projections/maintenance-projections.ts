@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { and, eq, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import { DashboardCache } from '../dashboard/dashboard-cache';
 import { Database } from '../database/database';
 import {
   clientAccessProjections,
@@ -92,7 +93,10 @@ function saveLocations(
 
 @Injectable()
 export class MaintenanceProjections {
-  constructor(private readonly database: Database) {}
+  constructor(
+    private readonly database: Database,
+    private readonly dashboard: DashboardCache,
+  ) {}
 
   async saveItem({ data, type, occurredAt, eventId }: ProjectionEvent<ItemEvent>) {
     const { itemId, clientId, nodeId, category, covered, unitId, locationPath } = data;
@@ -178,7 +182,7 @@ export class MaintenanceProjections {
       occurredAt,
       eventId,
     };
-    await this.database.client
+    const { rowCount } = await this.database.client
       .insert(nodeProjections)
       .values({ nodeId, clientId, ...fields })
       .onConflictDoUpdate({
@@ -186,11 +190,12 @@ export class MaintenanceProjections {
         set: fields,
         setWhere: and(eq(nodeProjections.clientId, clientId), newerEvent(nodeProjections)),
       });
+    if (rowCount) await this.dashboard.invalidate(clientId);
   }
 
   async saveClientAccess(snapshot: ClientAccessSnapshotEvent) {
     const { orgId, membershipRevision: revision } = snapshot;
-    await this.database.client
+    const { rowCount } = await this.database.client
       .insert(clientAccessProjections)
       .values({ orgId, revision, snapshot })
       .onConflictDoUpdate({
@@ -198,11 +203,12 @@ export class MaintenanceProjections {
         set: { revision, snapshot },
         setWhere: lt(clientAccessProjections.revision, revision),
       });
+    if (rowCount) await this.dashboard.invalidate(orgId);
   }
 
   async saveClientPlan(snapshot: ClientPlanSnapshotEvent) {
     const { orgId, membershipRevision: revision } = snapshot;
-    await this.database.client
+    const { rowCount } = await this.database.client
       .insert(clientPlanProjections)
       .values({ orgId, revision, snapshot })
       .onConflictDoUpdate({
@@ -210,6 +216,7 @@ export class MaintenanceProjections {
         set: { revision, snapshot },
         setWhere: lt(clientPlanProjections.revision, revision),
       });
+    if (rowCount) await this.dashboard.invalidate(orgId);
   }
 
   async saveClientTeam({
@@ -218,7 +225,7 @@ export class MaintenanceProjections {
     eventId,
   }: ProjectionEvent<ClientTeamSnapshotEvent>) {
     const { orgId, membershipRevision: revision } = snapshot;
-    await this.database.client.transaction(async (transaction) => {
+    const changed = await this.database.client.transaction(async (transaction) => {
       const [saved] = await transaction
         .insert(clientTeamProjections)
         .values({ orgId, revision, snapshot })
@@ -228,7 +235,7 @@ export class MaintenanceProjections {
           setWhere: lt(clientTeamProjections.revision, revision),
         })
         .returning({ orgId: clientTeamProjections.orgId });
-      if (!saved) return;
+      if (!saved) return false;
 
       const members = snapshot.members.filter(({ role }) => role === 'client_technician');
       const ids = members.map(({ userId }) => userId);
@@ -241,28 +248,30 @@ export class MaintenanceProjections {
             ids.length ? notInArray(technicianProjections.userId, ids) : undefined,
           ),
         );
-      if (!members.length) return;
-
-      await saveTeamTechnicians(
-        transaction,
-        members.map((member) => ({
-          userId: member.userId,
-          orgId,
-          role: 'client_technician',
-          skills: member.skills,
-          cityCodes: member.cityCodes,
-          allSkills: member.allSkills,
-          active:
-            snapshot.active &&
-            snapshot.mode === 'self' &&
-            member.active &&
-            member.status === 'active',
-          teamRevision: revision,
-          occurredAt,
-          eventId,
-        })),
-      );
+      if (members.length) {
+        await saveTeamTechnicians(
+          transaction,
+          members.map((member) => ({
+            userId: member.userId,
+            orgId,
+            role: 'client_technician',
+            skills: member.skills,
+            cityCodes: member.cityCodes,
+            allSkills: member.allSkills,
+            active:
+              snapshot.active &&
+              snapshot.mode === 'self' &&
+              member.active &&
+              member.status === 'active',
+            teamRevision: revision,
+            occurredAt,
+            eventId,
+          })),
+        );
+      }
+      return true;
     });
+    if (changed) await this.dashboard.invalidate(orgId);
   }
 
   async savePlatformTeamMember({
@@ -340,7 +349,7 @@ export class MaintenanceProjections {
   async saveClientMode({ data, occurredAt, eventId }: ProjectionEvent<ClientStateEvent>) {
     const { orgId, maintenanceMode } = data;
     const fields = { maintenanceMode, occurredAt, eventId };
-    await this.database.client
+    const { rowCount } = await this.database.client
       .insert(clientModeProjections)
       .values({ orgId, ...fields })
       .onConflictDoUpdate({
@@ -348,5 +357,6 @@ export class MaintenanceProjections {
         set: fields,
         setWhere: newerEvent(clientModeProjections),
       });
+    if (rowCount) await this.dashboard.invalidate(orgId);
   }
 }

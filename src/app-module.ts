@@ -1,4 +1,10 @@
 import { Module } from '@nestjs/common';
+import { DashboardCache } from './dashboard/dashboard-cache';
+import { DashboardController } from './dashboard/dashboard-controller';
+import {
+  ReadDashboardSummaryHandler,
+  ReadDashboardTechniciansHandler,
+} from './dashboard/dashboard-queries';
 import { Database } from './database/database';
 import { HealthController } from './health/health-controller';
 import { MaintenanceConsumer } from './projections/maintenance-consumer';
@@ -32,9 +38,12 @@ import { WorkOrderStorage } from './work-orders/work-order-storage';
 
 @Module({
   imports: [SharedModule.forService('maintenance')],
-  controllers: [HealthController, ScheduleController, WorkOrderController],
+  controllers: [HealthController, ScheduleController, WorkOrderController, DashboardController],
   providers: [
     Database,
+    DashboardCache,
+    ReadDashboardSummaryHandler,
+    ReadDashboardTechniciansHandler,
     MaintenanceProjections,
     MaintenanceConsumer,
     ReadScheduleHandler,

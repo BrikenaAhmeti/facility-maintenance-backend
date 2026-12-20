@@ -24,6 +24,7 @@ import {
 } from '../src/database/work-order-schema';
 import { createApp } from '../src/main';
 import { MaintenanceProjections } from '../src/projections/maintenance-projections';
+import { localTime } from '../src/scheduling/schedule-calendar';
 import { decodeEvent, eventExchange, isRecord, type EventEnvelope } from '../src/shared/event';
 import { RabbitMqClient } from '../src/shared/rabbitmq-client';
 import { RedisClient } from '../src/shared/redis-client';
@@ -364,7 +365,7 @@ test(
       '1',
     ]);
 
-    const date = order.createdAt.slice(0, 10);
+    const { date } = localTime(new Date(order.createdAt));
     const filters = new URLSearchParams({
       status: 'assigned',
       priority: 'urgent',

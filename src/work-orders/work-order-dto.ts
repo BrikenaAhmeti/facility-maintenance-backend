@@ -1,5 +1,8 @@
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  IsArray,
   IsIn,
   IsInt,
   IsISO8601,
@@ -19,6 +22,7 @@ import {
   workOrderAttachmentKind,
   workOrderPriority,
 } from '../database/work-order-schema';
+import { cityCode } from '../scheduling/schedule-team';
 import {
   technicianWorkOrderStatuses,
   workOrderStatuses,
@@ -30,7 +34,15 @@ const normalizeUuid = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.toLowerCase() : value;
 const queryInteger = ({ value }: { value: unknown }) =>
   typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
-const dateFilter = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+const dateFilter =
+  /^(?!0000)\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+const normalizeCity = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? cityCode(value) : value;
+const assigneeList = ({ value }: { value: unknown }) =>
+  (Array.isArray(value) ? value : [value]).flatMap((item: unknown) =>
+    typeof item === 'string' ? item.split(',').map((id) => id.trim().toLowerCase()) : [item],
+  );
+const maintenanceModes = ['managed', 'self', 'all'] as const;
 const sortFields = [
   'createdAt',
   'dueAt',
@@ -39,6 +51,7 @@ const sortFields = [
   'status',
   'title',
   'assignment',
+  'elapsedMinutes',
 ] as const;
 export type WorkOrderPriority = (typeof workOrderPriority.enumValues)[number];
 
@@ -104,7 +117,7 @@ export class WorkOrderPaginationDto {
   pageSize = 20;
 }
 
-export class ListWorkOrdersDto extends WorkOrderPaginationDto {
+export class WorkOrderFiltersDto {
   @IsOptional()
   @IsIn(workOrderStatuses)
   status?: WorkOrderStatus;
@@ -125,15 +138,56 @@ export class ListWorkOrdersDto extends WorkOrderPaginationDto {
   assigneeId?: string;
 
   @IsOptional()
+  @Transform(assigneeList)
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(50)
+  @IsUUID(undefined, { each: true })
+  assigneeIds?: string[];
+
+  @IsOptional()
   @Transform(normalizeUuid)
   @IsUUID()
   reporterId?: string;
+
+  @IsOptional()
+  @Transform(normalizeUuid)
+  @IsUUID()
+  clientId?: string;
+
+  @IsOptional()
+  @Transform(normalizeUuid)
+  @IsUUID()
+  siteRef?: string;
+
+  @IsOptional()
+  @Transform(normalizeCity)
+  @IsString()
+  @Length(1, 128)
+  city?: string;
+
+  @IsOptional()
+  @IsIn(maintenanceModes)
+  mode?: (typeof maintenanceModes)[number];
 
   @IsOptional()
   @Transform(trim)
   @IsString()
   @Length(1, 128)
   nodeId?: string;
+
+  @IsOptional()
+  @Matches(/^(?!0000)\d{4}-\d{2}-\d{2}$/)
+  @IsISO8601({ strict: true })
+  day?: string;
+
+  @IsOptional()
+  @Matches(/^(?!0000)\d{4}-(?:0[1-9]|1[0-2])$/)
+  month?: string;
+
+  @IsOptional()
+  @Matches(/^(?!0000)\d{4}$/)
+  year?: string;
 
   @IsOptional()
   @Matches(dateFilter)
@@ -146,10 +200,38 @@ export class ListWorkOrdersDto extends WorkOrderPaginationDto {
   to?: string;
 
   @IsOptional()
+  @Transform(queryInteger)
+  @IsInt()
+  @Min(0)
+  @Max(2_147_483_647)
+  minElapsedMinutes?: number;
+
+  @IsOptional()
+  @Transform(queryInteger)
+  @IsInt()
+  @Min(0)
+  @Max(2_147_483_647)
+  maxElapsedMinutes?: number;
+
+  @IsOptional()
   @Transform(trim)
   @IsString()
   @MaxLength(254)
   search?: string;
+}
+
+export class ListWorkOrdersDto extends WorkOrderFiltersDto {
+  @Transform(queryInteger)
+  @IsInt()
+  @Min(1)
+  @Max(2_147_483_647)
+  page = 1;
+
+  @Transform(queryInteger)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize = 20;
 
   @IsIn(sortFields)
   sortBy: (typeof sortFields)[number] = 'createdAt';

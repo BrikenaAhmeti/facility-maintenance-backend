@@ -1,15 +1,10 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { SignJWT } from 'jose';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { Database } from '../src/database/database';
-import { clientTeamProjections, technicianProjections } from '../src/database/maintenance-schema';
-import {
-  scheduleSettings,
-  workOrderDispatchQueue,
-  type Shift,
-} from '../src/database/schedule-schema';
+import { workOrderDispatchQueue, type Shift } from '../src/database/schedule-schema';
 import {
   slaRules,
   workOrderEvents,
@@ -26,9 +21,8 @@ import type {
 import { WorkOrderDispatch } from '../src/scheduling/work-order-dispatch';
 import type { EventSubscription } from '../src/shared/event-subscription';
 import { WorkOrderEvents } from '../src/work-orders/work-order-events';
-import { migrateTestDatabase } from './database-migrations';
+import { isolateTestDatabase, migrateTestDatabase } from './database-migrations';
 import {
-  clearReportingClients,
   reportingClient,
   reportingMember,
   reportingNode,
@@ -50,7 +44,18 @@ test(
     const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     process.env.JWT_PUBLIC_KEY = publicKey.export({ format: 'pem', type: 'spki' });
     process.env.CORS_ORIGIN = 'http://localhost:5173';
-    const app = await createApp({ logger: false });
+    const closeDatabase = await isolateTestDatabase();
+    const app = await createApp({ logger: false }).catch(async (error: unknown) => {
+      await closeDatabase();
+      throw error;
+    });
+    context.after(async () => {
+      try {
+        await app.close();
+      } finally {
+        await closeDatabase();
+      }
+    });
     const database = app.get(Database).client;
     const dispatch = app.get(WorkOrderDispatch);
     const consumer = app.get(MaintenanceConsumer);
@@ -61,33 +66,7 @@ test(
     const orgId = randomUUID();
     const otherOrgId = randomUUID();
     const managedId = randomUUID();
-    const clients = [orgId, managedId, otherOrgId];
-    const technicianIds: string[] = [];
     const orderIds: string[] = [];
-    context.after(async () => {
-      try {
-        if (orderIds.length) {
-          await database
-            .delete(workOrderEvents)
-            .where(inArray(sql<string>`${workOrderEvents.data}->>'workOrderId'`, orderIds));
-          await database
-            .delete(workOrderStatusHistory)
-            .where(inArray(workOrderStatusHistory.workOrderId, orderIds));
-          await database.delete(workOrders).where(inArray(workOrders.id, orderIds));
-        }
-        if (technicianIds.length)
-          await database
-            .delete(technicianProjections)
-            .where(inArray(technicianProjections.userId, technicianIds));
-        await database.delete(scheduleSettings).where(inArray(scheduleSettings.orgId, clients));
-        await database
-          .delete(clientTeamProjections)
-          .where(inArray(clientTeamProjections.orgId, clients));
-        await clearReportingClients(database, clients);
-      } finally {
-        await app.close();
-      }
-    });
     await migrateTestDatabase(database);
     await database
       .insert(slaRules)
@@ -121,7 +100,6 @@ test(
     const replacement = substituteTechnician.id;
     const outside = randomUUID();
     const platform = platformTechnician.id;
-    technicianIds.push(supervisor.id, assigned, replacement, outside, platform);
     const selfSite = randomUUID();
     const managedSite = randomUUID();
     const node = (id: string) => [{ id, name: 'Stairwell', type: 'location' as const }];
