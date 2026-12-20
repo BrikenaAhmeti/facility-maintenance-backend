@@ -8,28 +8,13 @@ import type { AuthenticatedUser } from '../shared/auth-decorators';
 const assistedReportingRoles = ['platform_admin', 'dispatcher'];
 const platformRoles = [...assistedReportingRoles, 'our_technician'];
 const clientRolesWithFullAccess = ['client_admin', 'client_technician'];
-export const workOrderRoles = [...platformRoles, ...clientRolesWithFullAccess, 'client_user'];
+export const workOrderMemberRoles = [...clientRolesWithFullAccess, 'client_user'];
+export const workOrderRoles = [...platformRoles, ...workOrderMemberRoles];
 export const workOrderAssignmentRoles = ['dispatcher', 'client_admin'];
 export const workOrderTechnicianRoles = ['our_technician', 'client_technician'];
 
-export function canReportItem(
-  user: AuthenticatedUser,
-  clientId: string,
-  unitId: string | null,
-  mode: (typeof clientModeProjections.$inferSelect)['maintenanceMode'] | null,
-) {
-  if (assistedReportingRoles.some((role) => user.roles.includes(role))) return mode === 'managed';
-  if (user.orgId !== clientId) return false;
-  if (clientRolesWithFullAccess.some((role) => user.roles.includes(role))) return true;
-
-  return (
-    user.roles.includes('client_user') &&
-    (unitId === null ||
-      (Array.isArray(user.unitIds) &&
-        user.unitIds.some(
-          (id: unknown) => typeof id === 'string' && id.toLowerCase() === unitId.toLowerCase(),
-        )))
-  );
+export function canAssistReporting(user: AuthenticatedUser) {
+  return assistedReportingRoles.some((role) => user.roles.includes(role));
 }
 
 export function workOrderScope({ roles, sub, orgId }: AuthenticatedUser) {

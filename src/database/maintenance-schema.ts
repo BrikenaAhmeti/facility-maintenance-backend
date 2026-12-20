@@ -1,5 +1,18 @@
-import { boolean, index, jsonb, pgEnum, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import {
+  bigint,
+  boolean,
+  index,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+} from 'drizzle-orm/pg-core';
 import type { LocationSegment } from '../projections/projection-events';
+import type {
+  ClientAccessSnapshotEvent,
+  ClientPlanSnapshotEvent,
+} from '../projections/snapshot-events';
 
 export const technicianRole = pgEnum('technician_role', ['our_technician', 'client_technician']);
 export const maintenanceMode = pgEnum('maintenance_mode', ['self', 'managed']);
@@ -17,6 +30,9 @@ export const itemProjections = pgTable(
     itemId: text('item_id').primaryKey(),
     clientId: text('client_id').notNull(),
     nodeId: text('node_id').notNull(),
+    itemTypeId: text('item_type_id'),
+    siteRef: text('site_ref'),
+    city: text('city'),
     category: text('category'),
     covered: boolean('covered').notNull(),
     unitId: text('unit_id'),
@@ -46,4 +62,29 @@ export const clientModeProjections = pgTable('client_mode_projections', {
   orgId: text('org_id').primaryKey(),
   maintenanceMode: maintenanceMode('maintenance_mode').notNull(),
   ...eventColumns(),
+});
+
+export const nodeProjections = pgTable('node_projections', {
+  nodeId: text('node_id').primaryKey(),
+  clientId: text('client_id').notNull(),
+  rootId: text('root_id').notNull(),
+  siteRef: text('site_ref'),
+  city: text('city'),
+  unitId: text('unit_id'),
+  locationPath: jsonb('location_path').$type<LocationSegment[]>().notNull(),
+  covered: boolean('covered').notNull(),
+  active: boolean('active').notNull(),
+  ...eventColumns(),
+});
+
+export const clientAccessProjections = pgTable('client_access_projections', {
+  orgId: text('org_id').primaryKey(),
+  revision: bigint('revision', { mode: 'number' }).notNull(),
+  snapshot: jsonb('snapshot').$type<ClientAccessSnapshotEvent>().notNull(),
+});
+
+export const clientPlanProjections = pgTable('client_plan_projections', {
+  orgId: text('org_id').primaryKey(),
+  revision: bigint('revision', { mode: 'number' }).notNull(),
+  snapshot: jsonb('snapshot').$type<ClientPlanSnapshotEvent>().notNull(),
 });

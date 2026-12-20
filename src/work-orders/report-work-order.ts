@@ -1,9 +1,14 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Command, CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { Database, type DatabaseTransaction } from '../database/database';
-import { clientModeProjections, itemProjections } from '../database/maintenance-schema';
+import {
+  clientAccessProjections,
+  clientPlanProjections,
+  itemProjections,
+  nodeProjections,
+} from '../database/maintenance-schema';
 import {
   slaRules,
   workOrderCounters,
@@ -15,11 +20,32 @@ import {
 } from '../database/work-order-schema';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
 import { RedisClient } from '../shared/redis-client';
-import { canReportItem } from './work-order-access';
+import { canAssistReporting } from './work-order-access';
+import {
+  activeClientMember,
+  categoryCovered,
+  clientPlanUnavailable,
+  currentPaidPlan,
+  hasClientAccess,
+  siteCoversUnit,
+  siteRoot,
+  siteRootJoin,
+} from './work-order-coverage';
 import type { ReportWorkOrderDto } from './work-order-dto';
 import { queueWorkOrderEvents } from './work-order-events';
 
 const hourMs = 60 * 60_000;
+
+function failure(status: 404 | 422, code: string, message: string): WorkOrderReport {
+  return { status, body: { code, message } };
+}
+
+function propertySnapshotUnavailable() {
+  return new ServiceUnavailableException({
+    code: 'PROPERTY_SNAPSHOT_UNAVAILABLE',
+    message: 'The property location is still syncing',
+  });
+}
 
 export class ReportWorkOrderCommand extends Command<WorkOrderReport> {
   constructor(
@@ -82,35 +108,104 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
     { user, input }: ReportWorkOrderCommand,
     now: Date,
   ): Promise<WorkOrderReport> {
-    const { itemId, title, description, priority } = input;
+    const { itemId, nodeId, title, description, priority } = input;
     const [entry] = await transaction
       .select({
+        node: nodeProjections,
         item: itemProjections,
-        mode: clientModeProjections.maintenanceMode,
+        root: { active: siteRoot.active, siteRef: siteRoot.siteRef },
+        access: clientAccessProjections.snapshot,
+        plan: clientPlanProjections.snapshot,
         slaHours: slaRules.hours,
       })
-      .from(itemProjections)
-      .leftJoin(clientModeProjections, eq(clientModeProjections.orgId, itemProjections.clientId))
+      .from(nodeProjections)
+      .leftJoin(
+        itemProjections,
+        itemId
+          ? and(
+              eq(itemProjections.itemId, itemId),
+              eq(itemProjections.nodeId, nodeProjections.nodeId),
+              eq(itemProjections.clientId, nodeProjections.clientId),
+            )
+          : sql`false`,
+      )
+      .leftJoin(siteRoot, siteRootJoin)
+      .leftJoin(
+        clientAccessProjections,
+        eq(clientAccessProjections.orgId, nodeProjections.clientId),
+      )
+      .leftJoin(clientPlanProjections, eq(clientPlanProjections.orgId, nodeProjections.clientId))
       .leftJoin(slaRules, eq(slaRules.priority, priority))
-      .where(eq(itemProjections.itemId, itemId));
-    const item = entry?.item;
-    if (
-      !item?.category ||
-      item.archived ||
-      !canReportItem(user, item.clientId, item.unitId, entry.mode)
-    ) {
-      return { status: 404, body: { code: 'ITEM_NOT_FOUND', message: 'Item not found' } };
+      .where(
+        itemId ? eq(itemProjections.itemId, itemId) : eq(nodeProjections.nodeId, nodeId ?? ''),
+      );
+    const notFound = itemId
+      ? failure(404, 'ITEM_NOT_FOUND', 'Item not found')
+      : failure(404, 'NODE_NOT_FOUND', 'Location not found');
+    if (!entry?.node.active || entry.item?.archived) return notFound;
+
+    const { item, node, root, access, slaHours } = entry;
+    const assisted = canAssistReporting(user);
+    if (!assisted && user.orgId !== node.clientId) return notFound;
+    if (!access) throw clientPlanUnavailable();
+    const member = assisted ? undefined : activeClientMember(access, user, now);
+    if (assisted ? access.mode !== 'managed' || !hasClientAccess(access, now) : !member) {
+      return notFound;
     }
-    if (!item.covered) {
-      return { status: 422, body: { code: 'ITEM_NOT_COVERED', message: 'Item is not covered' } };
+
+    const units =
+      member?.role === 'client_user' ? new Set(member.unitIds.map((id) => id.toLowerCase())) : null;
+    const canAccessUnit = (id: string | null | undefined) =>
+      !units || !id || units.has(id.toLowerCase());
+    if (!canAccessUnit(node.unitId) || !canAccessUnit(item?.unitId)) return notFound;
+    const ancestors = node.locationPath.slice(0, -1).map(({ id }) => id);
+    if (ancestors.length) {
+      const parents = await transaction
+        .select({ unitId: nodeProjections.unitId, active: nodeProjections.active })
+        .from(nodeProjections)
+        .where(
+          and(
+            eq(nodeProjections.clientId, node.clientId),
+            inArray(nodeProjections.nodeId, ancestors),
+          ),
+        );
+      if (parents.some(({ unitId, active }) => !active || !canAccessUnit(unitId))) return notFound;
+      if (
+        parents.length !== ancestors.length ||
+        (!node.unitId && parents.some(({ unitId }) => unitId))
+      ) {
+        throw propertySnapshotUnavailable();
+      }
     }
-    if (!entry.mode) {
-      throw new ServiceUnavailableException({
-        code: 'CLIENT_MODE_UNAVAILABLE',
-        message: 'Client maintenance mode is unavailable',
-      });
+
+    const plan = currentPaidPlan(access, entry.plan, now);
+    if (!plan) return failure(422, 'CLIENT_PLAN_REQUIRED', 'An active paid plan is required');
+
+    const site = plan.sites.find(({ ref }) => ref === node.siteRef);
+    if (site && !root) throw propertySnapshotUnavailable();
+    if (!site || !root?.active || root.siteRef !== site.ref) {
+      return failure(
+        422,
+        'WORK_ORDER_SITE_INACTIVE',
+        'This location is outside the active paid sites',
+      );
     }
-    if (entry.slaHours === null) {
+    if (item && (!item.itemTypeId || item.siteRef !== site.ref || item.unitId !== node.unitId)) {
+      throw propertySnapshotUnavailable();
+    }
+    if (!node.covered || item?.covered === false || !siteCoversUnit(plan, site, node.unitId)) {
+      return itemId
+        ? failure(422, 'ITEM_NOT_COVERED', 'Item is not covered')
+        : failure(422, 'NODE_NOT_COVERED', 'Location is not covered');
+    }
+    const category = item ? item.category : input.category;
+    if (!category || (input.category !== undefined && input.category !== category)) {
+      return failure(422, 'CATEGORY_INVALID', 'The category does not match the report');
+    }
+    if (!categoryCovered(plan, site, category, item?.itemTypeId ?? null, priority)) {
+      return failure(422, 'CATEGORY_NOT_COVERED', 'This category is outside the plan coverage');
+    }
+    if (slaHours === null) {
       throw new ServiceUnavailableException({
         code: 'SLA_RULE_UNAVAILABLE',
         message: 'The SLA rule for this priority is unavailable',
@@ -130,17 +225,19 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
       .insert(workOrders)
       .values({
         number: `WO-${year}-${String(lastNumber).padStart(5, '0')}`,
-        clientId: item.clientId,
-        nodeId: item.nodeId,
-        itemId,
-        locationPath: item.locationPath,
-        category: item.category,
+        clientId: node.clientId,
+        nodeId: node.nodeId,
+        itemId: item?.itemId ?? null,
+        siteRef: site.ref,
+        unitId: node.unitId,
+        locationPath: node.locationPath,
+        category,
         title,
         description,
         priority,
         reporterId: user.sub,
-        team: entry.mode === 'self' ? 'client' : 'platform',
-        dueAt: new Date(now.getTime() + entry.slaHours * hourMs),
+        team: plan.mode === 'self' ? 'client' : 'platform',
+        dueAt: new Date(now.getTime() + slaHours * hourMs),
         source: 'manual',
         createdAt: now,
       })

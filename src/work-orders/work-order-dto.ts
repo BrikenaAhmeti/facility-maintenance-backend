@@ -12,6 +12,7 @@ import {
   MaxLength,
   Min,
   ValidateBy,
+  ValidateIf,
 } from 'class-validator';
 import { workOrderAttachmentKind, workOrderPriority } from '../database/work-order-schema';
 import {
@@ -38,10 +39,38 @@ const sortFields = [
 export type WorkOrderPriority = (typeof workOrderPriority.enumValues)[number];
 
 export class ReportWorkOrderDto {
+  @ValidateIf((_, value: unknown) => value !== undefined)
   @Transform(trim)
   @IsString()
   @Length(1, 128)
-  itemId!: string;
+  itemId?: string;
+
+  @Transform(trim)
+  @ValidateBy({
+    name: 'workOrderTarget',
+    validator: {
+      validate: (nodeId: unknown, args) => {
+        const { itemId } = (args?.object as ReportWorkOrderDto | undefined) ?? {};
+        return nodeId === undefined
+          ? typeof itemId === 'string'
+          : itemId === undefined &&
+              typeof nodeId === 'string' &&
+              nodeId.length > 0 &&
+              nodeId.length <= 128;
+      },
+      defaultMessage: () => 'Provide either itemId or nodeId',
+    },
+  })
+  nodeId?: string;
+
+  @ValidateIf(
+    (input: ReportWorkOrderDto, value: unknown) =>
+      input.nodeId !== undefined || value !== undefined,
+  )
+  @Transform(trim)
+  @IsString()
+  @Length(1, 128)
+  category?: string;
 
   @Transform(trim)
   @IsString()

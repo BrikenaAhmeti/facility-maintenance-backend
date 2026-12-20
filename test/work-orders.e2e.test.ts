@@ -16,10 +16,18 @@ import {
   type WorkOrderRecord,
 } from '../src/database/work-order-schema';
 import { createApp } from '../src/main';
+import { MaintenanceProjections } from '../src/projections/maintenance-projections';
 import { decodeEvent, eventExchange, isRecord, type EventEnvelope } from '../src/shared/event';
 import { RabbitMqClient } from '../src/shared/rabbitmq-client';
 import { RedisClient } from '../src/shared/redis-client';
 import { migrateTestDatabase } from './database-migrations';
+import {
+  clearReportingClients,
+  reportingClient,
+  reportingMember,
+  reportingNode,
+  seedReportingClient,
+} from './reporting-projections';
 
 const hourMs = 60 * 60_000;
 
@@ -39,7 +47,14 @@ test(
     const ownUnitId = randomUUID();
     const restrictedUnitId = randomUUID();
     const nodeId = randomUUID();
-    const locationPath = [{ id: nodeId, name: 'Workshop', type: 'room' as const }];
+    const managedSite = randomUUID();
+    const selfSite = randomUUID();
+    const root = { id: randomUUID(), name: 'Main building', type: 'building' as const };
+    const unit = { id: ownUnitId, name: 'Unit 1', type: 'unit' as const };
+    const restrictedUnit = { id: restrictedUnitId, name: 'Unit 2', type: 'unit' as const };
+    const locationPath = [root, unit, { id: nodeId, name: 'Workshop', type: 'room' as const }];
+    const restrictedPath = [root, restrictedUnit];
+    const selfPath = [{ id: randomUUID(), name: 'Common area', type: 'location' as const }];
     const itemIds = {
       own: randomUUID(),
       restricted: randomUUID(),
@@ -70,6 +85,7 @@ test(
         await database
           .delete(clientModeProjections)
           .where(inArray(clientModeProjections.orgId, [managedClientId, selfClientId]));
+        await clearReportingClients(database, [managedClientId, selfClientId]);
         if (keys.size) {
           await database.delete(workOrderReceipts).where(inArray(workOrderReceipts.key, [...keys]));
           await redis.del(...keys);
@@ -94,9 +110,32 @@ test(
       { orgId: managedClientId, maintenanceMode: 'managed', ...event },
       { orgId: selfClientId, maintenanceMode: 'self', ...event },
     ]);
+    const projections = app.get(MaintenanceProjections);
+    await seedReportingClient(
+      projections,
+      reportingClient(
+        managedClientId,
+        'managed',
+        [reportingMember(reporterId, 'client_user', [ownUnitId])],
+        managedSite,
+      ),
+      [
+        reportingNode(managedClientId, managedSite, [root]),
+        reportingNode(managedClientId, managedSite, [root, unit], ownUnitId),
+        reportingNode(managedClientId, managedSite, locationPath, ownUnitId),
+        reportingNode(managedClientId, managedSite, restrictedPath, restrictedUnitId),
+      ],
+    );
+    await seedReportingClient(
+      projections,
+      reportingClient(selfClientId, 'self', [reportingMember(reporterId, 'client_user')], selfSite),
+      [reportingNode(selfClientId, selfSite, selfPath)],
+    );
     const item = {
       ...event,
       nodeId,
+      itemTypeId: randomUUID(),
+      siteRef: managedSite,
       category: 'electrical',
       covered: true,
       archived: false,
@@ -105,8 +144,22 @@ test(
     };
     await database.insert(itemProjections).values([
       { ...item, itemId: itemIds.own, unitId: ownUnitId },
-      { ...item, itemId: itemIds.restricted, unitId: restrictedUnitId },
-      { ...item, itemId: itemIds.common, unitId: null, clientId: selfClientId },
+      {
+        ...item,
+        itemId: itemIds.restricted,
+        unitId: restrictedUnitId,
+        nodeId: restrictedUnitId,
+        locationPath: restrictedPath,
+      },
+      {
+        ...item,
+        itemId: itemIds.common,
+        unitId: null,
+        clientId: selfClientId,
+        nodeId: selfPath[0].id,
+        locationPath: selfPath,
+        siteRef: selfSite,
+      },
       { ...item, itemId: itemIds.uncovered, unitId: ownUnitId, covered: false },
       { ...item, itemId: itemIds.archived, unitId: ownUnitId, archived: true },
     ]);

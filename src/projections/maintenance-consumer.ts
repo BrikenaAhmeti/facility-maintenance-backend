@@ -13,6 +13,12 @@ import {
   UserStateEvent,
   type ProjectionEvent,
 } from './projection-events';
+import {
+  ClientAccessSnapshotEvent,
+  ClientPlanSnapshotEvent,
+  ItemSnapshotEvent,
+  NodeSnapshotEvent,
+} from './snapshot-events';
 
 function subscribe<T extends object>(
   producer: 'identity' | 'property',
@@ -46,6 +52,18 @@ export class MaintenanceConsumer extends EventConsumer {
       ),
       subscribe('property', 'NodeChanged', NodeChangedEvent, (event) =>
         projections.saveNodeChange(event),
+      ),
+      subscribe('property', 'ItemSnapshot', ItemSnapshotEvent, (event) =>
+        projections.saveItemSnapshot(event),
+      ),
+      subscribe('property', 'NodeSnapshot', NodeSnapshotEvent, (event) =>
+        projections.saveNodeSnapshot(event),
+      ),
+      subscribe('identity', 'ClientAccessSnapshot', ClientAccessSnapshotEvent, ({ data }) =>
+        projections.saveClientAccess(data),
+      ),
+      subscribe('identity', 'ClientPlanSnapshot', ClientPlanSnapshotEvent, ({ data }) =>
+        projections.saveClientPlan(data),
       ),
       ...['UserActivated', 'UserUpdated', 'UserDeactivated'].map((type) =>
         subscribe('identity', type, UserStateEvent, (event) => projections.saveTechnician(event)),

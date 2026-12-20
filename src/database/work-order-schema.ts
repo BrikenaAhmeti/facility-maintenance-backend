@@ -58,7 +58,9 @@ export const workOrders = pgTable(
     number: text('number').notNull().unique(),
     clientId: text('client_id').notNull(),
     nodeId: text('node_id').notNull(),
-    itemId: text('item_id').notNull(),
+    itemId: text('item_id'),
+    siteRef: text('site_ref'),
+    unitId: text('unit_id'),
     locationPath: jsonb('location_path').$type<LocationSegment[]>().notNull(),
     category: text('category').notNull(),
     title: text('title').notNull(),
@@ -208,7 +210,7 @@ export type WorkOrder = typeof workOrders.$inferSelect;
 
 export type WorkOrderRecord = Omit<
   WorkOrder,
-  'dueAt' | 'acknowledgedAt' | 'createdAt' | 'protectionRevision'
+  'dueAt' | 'acknowledgedAt' | 'createdAt' | 'protectionRevision' | 'siteRef' | 'unitId'
 > & {
   dueAt: string;
   acknowledgedAt: string | null;

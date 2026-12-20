@@ -1,8 +1,31 @@
-import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Query, QueryHandler, type IQueryHandler } from '@nestjs/cqrs';
-import { and, asc, count, desc, eq, gte, ilike, inArray, lt, lte, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { Database } from '../database/database';
-import { technicianProjections } from '../database/maintenance-schema';
+import {
+  clientAccessProjections,
+  clientPlanProjections,
+  nodeProjections,
+  technicianProjections,
+} from '../database/maintenance-schema';
 import {
   workOrderAttachmentRecord,
   workOrderAttachments,
@@ -22,6 +45,7 @@ import {
   requireWorkOrder,
   workOrderScope,
 } from './work-order-access';
+import { activeClientMember, currentPaidPlan, siteRoot, siteRootJoin } from './work-order-coverage';
 import type { ListWorkOrdersDto } from './work-order-dto';
 import type {
   WorkOrderAttachmentRecord,
@@ -35,6 +59,8 @@ type WorkOrderPage = {
   data: WorkOrderRecord[];
   meta: { page: number; pageSize: number; total: number; totalPages: number };
 };
+
+type SharedWorkOrder = Pick<WorkOrderRecord, 'number' | 'category' | 'status'> & { place: string };
 
 type WorkOrderHistoryEntry = Omit<
   typeof workOrderStatusHistory.$inferSelect,
@@ -125,6 +151,90 @@ export class ListWorkOrdersHandler implements IQueryHandler<ListWorkOrdersQuery>
           data: orders.map(workOrderRecord),
           meta: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
         };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+  }
+}
+
+export class ListSharedWorkOrdersQuery extends Query<SharedWorkOrder[]> {
+  constructor(readonly user: AuthenticatedUser) {
+    super();
+  }
+}
+
+@QueryHandler(ListSharedWorkOrdersQuery)
+export class ListSharedWorkOrdersHandler implements IQueryHandler<ListSharedWorkOrdersQuery> {
+  constructor(private readonly database: Database) {}
+
+  execute({ user }: ListSharedWorkOrdersQuery) {
+    const { orgId } = user;
+    if (typeof orgId !== 'string' || !orgId)
+      throw new ForbiddenException('Client membership required');
+
+    return this.database.client.transaction(
+      async (transaction) => {
+        const now = new Date();
+        const [state] = await transaction
+          .select({
+            access: clientAccessProjections.snapshot,
+            plan: clientPlanProjections.snapshot,
+          })
+          .from(clientAccessProjections)
+          .leftJoin(
+            clientPlanProjections,
+            eq(clientPlanProjections.orgId, clientAccessProjections.orgId),
+          )
+          .where(eq(clientAccessProjections.orgId, orgId));
+        if (!state || !activeClientMember(state.access, user, now)) {
+          throw new ForbiddenException('Active client membership required');
+        }
+        const plan = currentPaidPlan(state.access, state.plan, now);
+        const sites = plan?.sites.map(({ ref }) => ref);
+        if (!sites?.length) return [];
+
+        const rows = await transaction
+          .select({
+            number: workOrders.number,
+            locationPath: workOrders.locationPath,
+            category: workOrders.category,
+            status: workOrders.status,
+          })
+          .from(workOrders)
+          .innerJoin(
+            nodeProjections,
+            and(
+              eq(nodeProjections.nodeId, workOrders.nodeId),
+              eq(nodeProjections.clientId, workOrders.clientId),
+              eq(nodeProjections.siteRef, workOrders.siteRef),
+            ),
+          )
+          .innerJoin(siteRoot, siteRootJoin)
+          .where(
+            and(
+              eq(workOrders.clientId, orgId),
+              inArray(workOrders.siteRef, sites),
+              isNull(workOrders.unitId),
+              isNull(nodeProjections.unitId),
+              eq(nodeProjections.active, true),
+              eq(siteRoot.active, true),
+              eq(siteRoot.siteRef, workOrders.siteRef),
+              sql`not exists (
+                select 1 from jsonb_array_elements(${nodeProjections.locationPath}) as part(value)
+                left join ${nodeProjections} as ancestor
+                  on ancestor.node_id = part.value->>'id'
+                  and ancestor.client_id = ${nodeProjections.clientId}
+                where ancestor.active is distinct from true or ancestor.unit_id is not null
+              )`,
+            ),
+          )
+          .orderBy(desc(workOrders.createdAt), desc(workOrders.id));
+        return rows.map(({ number, locationPath, category, status }) => ({
+          number,
+          place: locationPath.map(({ name }) => name).join(' / '),
+          category,
+          status,
+        }));
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );

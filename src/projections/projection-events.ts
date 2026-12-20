@@ -17,7 +17,7 @@ import {
 import { maintenanceMode, technicianRole } from '../database/maintenance-schema';
 import type { EventEnvelope } from '../shared/event';
 
-const nodeTypes = ['location', 'building', 'floor', 'room', 'area', 'unit'] as const;
+export const nodeTypes = ['location', 'building', 'floor', 'room', 'area', 'unit'] as const;
 const userRoles = [
   ...technicianRole.enumValues,
   'platform_admin',

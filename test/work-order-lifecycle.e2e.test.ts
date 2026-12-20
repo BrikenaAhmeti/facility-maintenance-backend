@@ -22,10 +22,18 @@ import {
   type WorkOrderRecord,
 } from '../src/database/work-order-schema';
 import { createApp } from '../src/main';
+import { MaintenanceProjections } from '../src/projections/maintenance-projections';
 import { decodeEvent, eventExchange, isRecord, type EventEnvelope } from '../src/shared/event';
 import { RabbitMqClient } from '../src/shared/rabbitmq-client';
 import { RedisClient } from '../src/shared/redis-client';
 import { migrateTestDatabase } from './database-migrations';
+import {
+  clearReportingClients,
+  reportingClient,
+  reportingMember,
+  reportingNode,
+  seedReportingClient,
+} from './reporting-projections';
 
 type Actor = { id: string; orgId: string | null; token: string };
 const protectionEventType = 'WorkOrderProtectionChanged';
@@ -49,6 +57,9 @@ test(
     const selfNode = randomUUID();
     const managedItem = randomUUID();
     const selfItem = randomUUID();
+    const managedSite = randomUUID();
+    const selfSite = randomUUID();
+    const location = (id: string) => [{ id, name: 'Workshop', type: 'location' as const }];
     const skill = `electrical-${randomUUID()}`;
     const workloadKey = `work-orders:open-jobs:platform:${skill}`;
     const orderIds: string[] = [];
@@ -83,6 +94,7 @@ test(
         await database
           .delete(clientModeProjections)
           .where(inArray(clientModeProjections.orgId, [managed, self]));
+        await clearReportingClients(database, [managed, self]);
         await redis.del(workloadKey, `work-orders:open-jobs:client:${self}:${skill}`);
       } finally {
         await app.close();
@@ -109,16 +121,17 @@ test(
     ]);
     await database.insert(itemProjections).values(
       [
-        { clientId: managed, nodeId: managedNode, itemId: managedItem },
-        { clientId: self, nodeId: selfNode, itemId: selfItem },
+        { clientId: managed, nodeId: managedNode, itemId: managedItem, siteRef: managedSite },
+        { clientId: self, nodeId: selfNode, itemId: selfItem, siteRef: selfSite },
       ].map((item) => ({
         ...item,
         ...event,
+        itemTypeId: randomUUID(),
         category: skill,
         covered: true,
         archived: false,
         unitId: null,
-        locationPath: [{ id: item.nodeId, name: 'Workshop', type: 'room' as const }],
+        locationPath: location(item.nodeId),
       })),
     );
 
@@ -130,6 +143,27 @@ test(
     const firstTech = await sign('our_technician');
     const secondTech = await sign('our_technician');
     const clientTech = await sign('client_technician', self);
+    const projections = app.get(MaintenanceProjections);
+    await seedReportingClient(
+      projections,
+      reportingClient(
+        managed,
+        'managed',
+        [
+          reportingMember(reporter.id, 'client_user'),
+          reportingMember(resident.id, 'client_user'),
+          reportingMember(managedAdmin.id, 'client_admin'),
+        ],
+        managedSite,
+        skill,
+      ),
+      [reportingNode(managed, managedSite, location(managedNode))],
+    );
+    await seedReportingClient(
+      projections,
+      reportingClient(self, 'self', [reportingMember(selfAdmin.id, 'client_admin')], selfSite),
+      [reportingNode(self, selfSite, location(selfNode))],
+    );
     const inactiveId = randomUUID();
     const unskilledId = randomUUID();
     const otherClientTechId = randomUUID();

@@ -155,6 +155,16 @@ and Property to populate the local copies from existing data.
 
 ## Work orders
 
+`POST /api/v1/work-orders` requires an `Idempotency-Key` and accepts either an `itemId` or a
+`nodeId` with a `category`. Location reports can use covered areas that have no items. Reporting
+uses Identity's `ClientAccessSnapshot` and `ClientPlanSnapshot` and Property's `ItemSnapshot` and
+`NodeSnapshot` events. Replay both services after upgrading them to versions that publish these
+events.
+
+`GET /api/v1/work-orders/shared` lists common-area reports at the member's active client sites.
+Each entry includes the work order number, place, category and status. Existing reports with
+unknown site or unit scope remain available through the regular work-order routes.
+
 `GET /api/v1/work-orders` accepts `status`, `priority`, `category`, `assigneeId`, `nodeId`,
 `from`, `to`, `search`, `sortBy`, `sortOrder`, `page` and `pageSize`. The date range filters
 creation time and includes the whole UTC day when `to` is a date. The default order is newest

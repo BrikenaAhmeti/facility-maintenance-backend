@@ -24,6 +24,7 @@ import { ChangeWorkOrderCommand } from './change-work-order';
 import { ReportWorkOrderCommand } from './report-work-order';
 import {
   workOrderAssignmentRoles,
+  workOrderMemberRoles,
   workOrderRoles,
   workOrderTechnicianRoles,
 } from './work-order-access';
@@ -45,6 +46,7 @@ import {
 } from './work-order-entries';
 import {
   GetWorkOrderQuery,
+  ListSharedWorkOrdersQuery,
   ListWorkOrdersQuery,
   SuggestTechniciansQuery,
 } from './work-order-queries';
@@ -83,6 +85,13 @@ export class WorkOrderController {
   @Header('Cache-Control', 'no-store')
   list(@CurrentUser() user: AuthenticatedUser, @Query() filters: ListWorkOrdersDto) {
     return this.queries.execute(new ListWorkOrdersQuery(user, filters));
+  }
+
+  @Get('shared')
+  @Roles(...workOrderMemberRoles)
+  @Header('Cache-Control', 'no-store')
+  listShared(@CurrentUser() user: AuthenticatedUser) {
+    return this.queries.execute(new ListSharedWorkOrdersQuery(user));
   }
 
   @Get(':id')
