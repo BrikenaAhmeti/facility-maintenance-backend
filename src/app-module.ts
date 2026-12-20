@@ -3,6 +3,9 @@ import { Database } from './database/database';
 import { HealthController } from './health/health-controller';
 import { MaintenanceConsumer } from './projections/maintenance-consumer';
 import { MaintenanceProjections } from './projections/maintenance-projections';
+import { ChangeScheduleHandler, ReadScheduleHandler } from './scheduling/schedule-commands';
+import { ScheduleController } from './scheduling/schedule-controller';
+import { WorkOrderDispatch } from './scheduling/work-order-dispatch';
 import { SharedModule } from './shared/shared-module';
 import { ChangeWorkOrderHandler } from './work-orders/change-work-order';
 import { ReportWorkOrderHandler } from './work-orders/report-work-order';
@@ -23,11 +26,14 @@ import { WorkOrderStorage } from './work-orders/work-order-storage';
 
 @Module({
   imports: [SharedModule.forService('maintenance')],
-  controllers: [HealthController, WorkOrderController],
+  controllers: [HealthController, ScheduleController, WorkOrderController],
   providers: [
     Database,
     MaintenanceProjections,
     MaintenanceConsumer,
+    ReadScheduleHandler,
+    ChangeScheduleHandler,
+    WorkOrderDispatch,
     ReportWorkOrderHandler,
     ChangeWorkOrderHandler,
     ListWorkOrdersHandler,

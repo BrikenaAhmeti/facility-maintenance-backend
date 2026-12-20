@@ -1,23 +1,52 @@
 import { ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { and, arrayContains, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import type { DatabaseTransaction } from '../database/database';
-import { clientModeProjections, technicianProjections } from '../database/maintenance-schema';
+import { clientAccessProjections, clientModeProjections, clientTeamProjections } from '../database/maintenance-schema';
 import { workOrders, type WorkOrder } from '../database/work-order-schema';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
+import { canScheduleClient, schedulerRoles } from '../scheduling/schedule-team';
 
 const assistedReportingRoles = ['platform_admin', 'dispatcher'];
 const platformRoles = [...assistedReportingRoles, 'our_technician'];
 const clientRolesWithFullAccess = ['client_admin', 'client_technician'];
 export const workOrderMemberRoles = [...clientRolesWithFullAccess, 'client_user'];
 export const workOrderRoles = [...platformRoles, ...workOrderMemberRoles];
-export const workOrderAssignmentRoles = ['dispatcher', 'client_admin'];
+export const workOrderAssignmentRoles = schedulerRoles;
 export const workOrderTechnicianRoles = ['our_technician', 'client_technician'];
 
 export function canAssistReporting(user: AuthenticatedUser) {
   return assistedReportingRoles.some((role) => user.roles.includes(role));
 }
 
-export function workOrderScope({ roles, sub, orgId }: AuthenticatedUser) {
+function supervisorScope(sub: string) {
+  return sql`exists (
+    select 1 from ${clientTeamProjections}
+    join ${clientAccessProjections} on ${clientAccessProjections.orgId} = ${clientTeamProjections.orgId}
+      and ${clientAccessProjections.revision} = ${clientTeamProjections.revision}
+    cross join lateral jsonb_array_elements(${clientTeamProjections.snapshot}->'members') as member
+    where ${clientTeamProjections.orgId} = ${workOrders.clientId}
+      and ${clientTeamProjections.snapshot}->>'mode' = 'self'
+      and ${clientTeamProjections.snapshot}->>'active' = 'true'
+      and ${clientAccessProjections.snapshot}->>'active' = 'true'
+      and ${clientAccessProjections.snapshot}->>'mode' = 'self'
+      and ${clientAccessProjections.snapshot}->>'manualHold' = 'false'
+      and ${clientAccessProjections.snapshot}->>'billingSuspendedAt' is null
+      and coalesce(
+        (${clientAccessProjections.snapshot}->>'cancelAt')::timestamptz,
+        (${clientAccessProjections.snapshot}->>'graceEndsAt')::timestamptz,
+        (${clientAccessProjections.snapshot}->>'endsAt')::timestamptz,
+        (${clientAccessProjections.snapshot}->>'grantExpiresAt')::timestamptz,
+        'infinity'::timestamptz
+      ) > now()
+      and member->>'userId' = ${sub}
+      and member->>'role' = 'client_technician'
+      and member->>'status' = 'active'
+      and member->>'active' = 'true'
+      and (member->'permissions') ? 'manage_maintenance'
+  )`;
+}
+
+export function workOrderScope({ roles, sub, orgId }: AuthenticatedUser, allowSupervising = false) {
   const reported = eq(workOrders.reporterId, sub);
   const assigned = eq(workOrders.assigneeId, sub);
   if (roles.includes('platform_admin')) return;
@@ -38,7 +67,7 @@ export function workOrderScope({ roles, sub, orgId }: AuthenticatedUser) {
   const client = eq(workOrders.clientId, orgId);
   if (roles.includes('client_admin')) return client;
   if (roles.includes('client_technician')) {
-    return and(client, or(reported, and(assigned, eq(workOrders.team, 'client'))));
+    return and(client, or(reported, and(assigned, eq(workOrders.team, 'client')), allowSupervising ? supervisorScope(sub) : undefined));
   }
   return roles.includes('client_user') ? and(client, reported) : sql`false`;
 }
@@ -48,11 +77,12 @@ export async function requireWorkOrder(
   user: AuthenticatedUser,
   id: string,
   lock = false,
+  allowSupervising = false,
 ) {
   const query = transaction
     .select()
     .from(workOrders)
-    .where(and(eq(workOrders.id, id), workOrderScope(user)));
+    .where(and(eq(workOrders.id, id), workOrderScope(user, allowSupervising)));
   const [order] = await (lock ? query.for('update') : query);
   if (!order)
     throw new NotFoundException({ code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' });
@@ -65,10 +95,8 @@ export async function assignmentTeam(
   clientId: string,
   lock = false,
 ): Promise<WorkOrder['team']> {
-  const query = transaction
-    .select({ mode: clientModeProjections.maintenanceMode })
-    .from(clientModeProjections)
-    .where(eq(clientModeProjections.orgId, clientId));
+  const query = transaction.select({ snapshot: clientAccessProjections.snapshot })
+    .from(clientAccessProjections).where(eq(clientAccessProjections.orgId, clientId));
   const [client] = await (lock ? query.for('share') : query);
   if (!client) {
     throw new ServiceUnavailableException({
@@ -76,21 +104,9 @@ export async function assignmentTeam(
       message: 'Client maintenance mode is unavailable',
     });
   }
-  if (client.mode === 'managed' && user.roles.includes('dispatcher')) return 'platform';
-  if (client.mode === 'self' && user.roles.includes('client_admin') && user.orgId === clientId)
-    return 'client';
+  if (client.snapshot.mode === 'managed' && user.roles.includes('dispatcher') && !user.orgId) return 'platform';
+  if (client.snapshot.mode === 'self' && await canScheduleClient(transaction, user, clientId, new Date())) return 'client';
   throw new ForbiddenException('Technician assignment is forbidden for this work order');
-}
-
-export function eligibleTechnicians(team: WorkOrder['team'], clientId: string, category: string) {
-  return and(
-    eq(technicianProjections.active, true),
-    eq(technicianProjections.role, team === 'platform' ? 'our_technician' : 'client_technician'),
-    team === 'platform'
-      ? isNull(technicianProjections.orgId)
-      : eq(technicianProjections.orgId, clientId),
-    arrayContains(technicianProjections.skills, [category]),
-  );
 }
 
 export function requireAssignedTechnician(user: AuthenticatedUser, order: WorkOrder) {

@@ -43,6 +43,13 @@
       "when": 1797763667331,
       "tag": "0005_work-order-report-locations",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797766377774,
+      "tag": "0006_team-rotas",
+      "breakpoints": true
     }
   ]
 }

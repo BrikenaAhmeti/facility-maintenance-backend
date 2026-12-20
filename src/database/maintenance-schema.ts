@@ -13,6 +13,7 @@ import type {
   ClientAccessSnapshotEvent,
   ClientPlanSnapshotEvent,
 } from '../projections/snapshot-events';
+import type { ClientTeamSnapshotEvent } from '../projections/team-events';
 
 export const technicianRole = pgEnum('technician_role', ['our_technician', 'client_technician']);
 export const maintenanceMode = pgEnum('maintenance_mode', ['self', 'managed']);
@@ -52,6 +53,9 @@ export const technicianProjections = pgTable(
     orgId: text('org_id'),
     role: technicianRole('role').notNull(),
     skills: text('skills').array().notNull(),
+    cityCodes: text('city_codes').array().default([]).notNull(),
+    allSkills: boolean('all_skills').default(false).notNull(),
+    teamRevision: bigint('team_revision', { mode: 'number' }),
     active: boolean('active').notNull(),
     ...eventColumns(),
   },
@@ -87,4 +91,10 @@ export const clientPlanProjections = pgTable('client_plan_projections', {
   orgId: text('org_id').primaryKey(),
   revision: bigint('revision', { mode: 'number' }).notNull(),
   snapshot: jsonb('snapshot').$type<ClientPlanSnapshotEvent>().notNull(),
+});
+
+export const clientTeamProjections = pgTable('client_team_projections', {
+  orgId: text('org_id').primaryKey(),
+  revision: bigint('revision', { mode: 'number' }).notNull(),
+  snapshot: jsonb('snapshot').$type<ClientTeamSnapshotEvent>().notNull(),
 });

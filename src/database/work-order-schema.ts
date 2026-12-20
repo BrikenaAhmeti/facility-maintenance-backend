@@ -45,6 +45,8 @@ export const workOrderEventType = pgEnum('work_order_event_type', [
   'WorkOrderOpened',
   'WorkOrderClosed',
   'WorkOrderProtectionChanged',
+  'WorkOrderOffered',
+  'WorkOrderCoverageEscalated',
 ]);
 
 function dateTime(name: string) {
@@ -260,6 +262,8 @@ export type WorkOrderProtection = WorkOrderEventIds & { revision: number; protec
 type WorkOrderEventData =
   | WorkOrderEventIds
   | WorkOrderProtection
+  | (WorkOrderEventIds & { recipientIds: string[] })
+  | (WorkOrderEventIds & { team: WorkOrder['team']; cityCode: string; reason: 'uncovered_shift' | 'service_hours_unavailable' })
   | (Omit<WorkOrderRecord, 'id'> &
       WorkOrderEventIds & {
         fromStatus?: WorkOrder['status'];

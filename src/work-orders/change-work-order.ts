@@ -1,8 +1,7 @@
 import { ForbiddenException, UnprocessableEntityException } from '@nestjs/common';
 import { Command, CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Database, type DatabaseTransaction } from '../database/database';
-import { technicianProjections } from '../database/maintenance-schema';
 import {
   workOrderRecord,
   workOrders,
@@ -11,10 +10,10 @@ import {
   type WorkOrderRecord,
 } from '../database/work-order-schema';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
+import { dispatchEligibility, queueWorkOrderDispatch } from '../scheduling/work-order-dispatch';
 import {
   assignmentTeam,
   canReviewWorkOrder,
-  eligibleTechnicians,
   requireAssignedTechnician,
   requireWorkOrder,
 } from './work-order-access';
@@ -55,7 +54,7 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
 
   execute({ user, id, change }: ChangeWorkOrderCommand) {
     return this.database.client.transaction(async (transaction) => {
-      const order = await requireWorkOrder(transaction, user, id, true);
+      const order = await requireWorkOrder(transaction, user, id, true, change.type === 'assigned');
       const now = new Date();
       const fields = await this.change(transaction, user, order, change, now);
       if (!fields) return workOrderRecord(order);
@@ -81,6 +80,7 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
         reason,
         previousAssigneeId,
       });
+      if (change.type === 'reopened') await queueWorkOrderDispatch(transaction, saved.id, now);
       return workOrderRecord(saved);
     });
   }
@@ -99,25 +99,19 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
           order.status === 'assigned'
             ? order.status
             : transitionWorkOrder(order.status, 'assigned');
-        const [technician] = await transaction
-          .select({ id: technicianProjections.userId })
-          .from(technicianProjections)
-          .where(
-            and(
-              eq(technicianProjections.userId, change.assigneeId),
-              eligibleTechnicians(team, order.clientId, order.category),
-            ),
-          )
-          .for('share');
+        const eligibility = await dispatchEligibility(transaction, order, now, true);
+        const technician = eligibility?.team === team
+          ? eligibility.technicians.find(({ userId }) => userId === change.assigneeId)
+          : undefined;
         if (!technician) {
           throw new UnprocessableEntityException({
             code: 'WORK_ORDER_TECHNICIAN_INELIGIBLE',
             message: 'Technician is unavailable for this work order',
           });
         }
-        if (status === order.status && team === order.team && technician.id === order.assigneeId)
+        if (status === order.status && team === order.team && technician.userId === order.assigneeId)
           return;
-        return { status, team, assigneeId: technician.id, acknowledgedAt: null };
+        return { status, team, assigneeId: technician.userId, acknowledgedAt: null };
       }
       case 'acknowledged':
         requireAssignedTechnician(user, order);

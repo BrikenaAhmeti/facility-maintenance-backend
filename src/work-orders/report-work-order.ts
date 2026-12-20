@@ -20,6 +20,8 @@ import {
 } from '../database/work-order-schema';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
 import { RedisClient } from '../shared/redis-client';
+import { planOpening } from '../scheduling/schedule-calendar';
+import { queueWorkOrderDispatch } from '../scheduling/work-order-dispatch';
 import { canAssistReporting } from './work-order-access';
 import {
   activeClientMember,
@@ -212,6 +214,7 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
       });
     }
 
+    const readyAt = planOpening(plan, site, now) ?? now;
     const year = now.getUTCFullYear();
     const [{ lastNumber }] = await transaction
       .insert(workOrderCounters)
@@ -237,7 +240,7 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
         priority,
         reporterId: user.sub,
         team: plan.mode === 'self' ? 'client' : 'platform',
-        dueAt: new Date(now.getTime() + slaHours * hourMs),
+        dueAt: new Date(readyAt.getTime() + slaHours * hourMs),
         source: 'manual',
         createdAt: now,
       })
@@ -250,6 +253,7 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
       occurredAt: now,
     });
     await queueWorkOrderEvents(transaction, order, 'WorkOrderCreated', null, now);
+    await queueWorkOrderDispatch(transaction, order.id, readyAt);
 
     return { status: 201, body: workOrderRecord(order) };
   }

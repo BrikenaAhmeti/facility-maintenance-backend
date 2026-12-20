@@ -39,9 +39,9 @@ import {
 } from '../database/work-order-schema';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
 import { RedisClient } from '../shared/redis-client';
+import { dispatchEligibility, technicianWorkload } from '../scheduling/work-order-dispatch';
 import {
   assignmentTeam,
-  eligibleTechnicians,
   requireWorkOrder,
   workOrderScope,
 } from './work-order-access';
@@ -52,7 +52,6 @@ import type {
   WorkOrderLogRecord,
   WorkOrderPartRecord,
 } from './work-order-entries';
-import { openWorkOrderStatuses } from './work-order-status';
 import { WorkOrderStorage } from './work-order-storage';
 
 type WorkOrderPage = {
@@ -90,7 +89,7 @@ function workOrderFilters(user: AuthenticatedUser, filters: ListWorkOrdersDto) {
   }
   const pattern = search ? `%${search.replace(/[\\%_]/g, '\\$&')}%` : undefined;
   return and(
-    workOrderScope(user),
+    workOrderScope(user, true),
     status ? eq(workOrders.status, status) : undefined,
     priority ? eq(workOrders.priority, priority) : undefined,
     category ? eq(workOrders.category, category) : undefined,
@@ -267,7 +266,10 @@ export class GetWorkOrderHandler implements IQueryHandler<GetWorkOrderQuery> {
   async execute({ user, id }: GetWorkOrderQuery) {
     const { order, history, logs, parts, attachments } = await this.database.client.transaction(
       async (transaction) => {
-        const order = await requireWorkOrder(transaction, user, id);
+        const order = await requireWorkOrder(transaction, user, id, false, true);
+        if (user.roles.includes('client_technician') && order.assigneeId !== user.sub && order.reporterId !== user.sub) {
+          return { order, history: [], logs: [], parts: [], attachments: [] };
+        }
         const history = await transaction
           .select({
             id: workOrderStatusHistory.id,
@@ -339,26 +341,15 @@ export class SuggestTechniciansHandler implements IQueryHandler<SuggestTechnicia
   async execute({ user, id }: SuggestTechniciansQuery) {
     const { key, technicians } = await this.database.client.transaction(
       async (transaction) => {
-        const { clientId, category } = await requireWorkOrder(transaction, user, id);
+        const order = await requireWorkOrder(transaction, user, id, false, true);
+        const { clientId, category } = order;
         const team = await assignmentTeam(transaction, user, clientId);
-        const technicians = await transaction
-          .select({
-            userId: technicianProjections.userId,
-            orgId: technicianProjections.orgId,
-            role: technicianProjections.role,
-            skills: technicianProjections.skills,
-            openJobs: count(workOrders.id),
-          })
-          .from(technicianProjections)
-          .leftJoin(
-            workOrders,
-            and(
-              eq(workOrders.assigneeId, technicianProjections.userId),
-              inArray(workOrders.status, openWorkOrderStatuses),
-            ),
-          )
-          .where(eligibleTechnicians(team, clientId, category))
-          .groupBy(technicianProjections.userId);
+        const eligible = await dispatchEligibility(transaction, order, new Date());
+        const members = eligible?.team === team ? eligible.technicians : [];
+        const workload = await technicianWorkload(transaction, members.map(({ userId }) => userId));
+        const technicians = members.map(({ userId, orgId, role, skills }) => ({
+          userId, orgId, role, skills, openJobs: workload.get(userId) ?? 0,
+        }));
         const scope = team === 'platform' ? 'platform' : `client:${encodeURIComponent(clientId)}`;
         return {
           key: `work-orders:open-jobs:${scope}:${encodeURIComponent(category)}`,

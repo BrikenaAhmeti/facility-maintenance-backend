@@ -13,6 +13,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   Min,
   ValidateIf,
@@ -165,6 +166,19 @@ class PlanItemCoverage extends PlanCoverage {
   itemTypeId!: string;
 }
 
+class PlanHours {
+  @IsInt()
+  @Min(1)
+  @Max(7)
+  isoWeekday!: number;
+
+  @Matches(/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/)
+  opensAt!: string;
+
+  @Matches(/^(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?|24:00(?::00)?)$/)
+  closesAt!: string;
+}
+
 export class ClientPlanSnapshotEvent extends ClientSnapshotEvent {
   @ValidateIf(whenNotNull)
   @IsUUID()
@@ -217,8 +231,12 @@ export class ClientPlanSnapshotEvent extends ClientSnapshotEvent {
   @Allow()
   limits?: unknown;
 
-  @Allow()
-  hours?: unknown;
+  @IsOptional()
+  @IsArray()
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => PlanHours)
+  hours?: PlanHours[];
 }
 
 export class ItemSnapshotEvent extends ItemEvent {

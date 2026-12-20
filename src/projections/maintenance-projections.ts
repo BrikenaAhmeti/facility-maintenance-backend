@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, eq, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { Database } from '../database/database';
 import {
   clientAccessProjections,
   clientModeProjections,
   clientPlanProjections,
+  clientTeamProjections,
   itemProjections,
   nodeProjections,
   technicianProjections,
@@ -24,6 +25,7 @@ import type {
   ItemSnapshotEvent,
   NodeSnapshotEvent,
 } from './snapshot-events';
+import type { ClientTeamSnapshotEvent, PlatformTeamMemberSnapshotEvent } from './team-events';
 
 type ProjectionTransaction = Parameters<Parameters<Database['client']['transaction']>[0]>[0];
 
@@ -33,6 +35,30 @@ function excluded(column: AnyPgColumn) {
 
 function newerEvent({ occurredAt, eventId }: { occurredAt: AnyPgColumn; eventId: AnyPgColumn }) {
   return sql`(${occurredAt}, ${eventId}) < (${excluded(occurredAt)}, ${excluded(eventId)})`;
+}
+
+function saveTeamTechnicians(
+  transaction: ProjectionTransaction | Database['client'],
+  rows: (typeof technicianProjections.$inferInsert)[],
+) {
+  return transaction.insert(technicianProjections).values(rows).onConflictDoUpdate({
+    target: technicianProjections.userId,
+    set: {
+      orgId: excluded(technicianProjections.orgId),
+      role: excluded(technicianProjections.role),
+      skills: excluded(technicianProjections.skills),
+      cityCodes: excluded(technicianProjections.cityCodes),
+      allSkills: excluded(technicianProjections.allSkills),
+      active: excluded(technicianProjections.active),
+      teamRevision: excluded(technicianProjections.teamRevision),
+      occurredAt: excluded(technicianProjections.occurredAt),
+      eventId: excluded(technicianProjections.eventId),
+    },
+    setWhere: or(
+      isNull(technicianProjections.teamRevision),
+      lt(technicianProjections.teamRevision, excluded(technicianProjections.teamRevision)),
+    ),
+  });
 }
 
 function saveLocations(
@@ -183,6 +209,58 @@ export class MaintenanceProjections {
       });
   }
 
+  async saveClientTeam({ data: snapshot, occurredAt, eventId }: ProjectionEvent<ClientTeamSnapshotEvent>) {
+    const { orgId, membershipRevision: revision } = snapshot;
+    await this.database.client.transaction(async (transaction) => {
+      const [saved] = await transaction
+        .insert(clientTeamProjections)
+        .values({ orgId, revision, snapshot })
+        .onConflictDoUpdate({
+          target: clientTeamProjections.orgId,
+          set: { revision, snapshot },
+          setWhere: lt(clientTeamProjections.revision, revision),
+        })
+        .returning({ orgId: clientTeamProjections.orgId });
+      if (!saved) return;
+
+      const members = snapshot.members.filter(({ role }) => role === 'client_technician');
+      const ids = members.map(({ userId }) => userId);
+      await transaction.update(technicianProjections)
+        .set({ active: false, teamRevision: revision, occurredAt, eventId })
+        .where(and(eq(technicianProjections.orgId, orgId), ids.length ? notInArray(technicianProjections.userId, ids) : undefined));
+      if (!members.length) return;
+
+      await saveTeamTechnicians(transaction, members.map((member) => ({
+        userId: member.userId,
+        orgId,
+        role: 'client_technician',
+        skills: member.skills,
+        cityCodes: member.cityCodes,
+        allSkills: member.allSkills,
+        active: snapshot.active && snapshot.mode === 'self' && member.active && member.status === 'active',
+        teamRevision: revision,
+        occurredAt,
+        eventId,
+      })));
+    });
+  }
+
+  async savePlatformTeamMember({ data, occurredAt, eventId }: ProjectionEvent<PlatformTeamMemberSnapshotEvent>) {
+    if (data.role !== 'our_technician') return;
+    await saveTeamTechnicians(this.database.client, [{
+      userId: data.userId,
+      orgId: null,
+      role: data.role,
+      skills: data.skills,
+      cityCodes: data.cityCodes,
+      allSkills: data.allSkills,
+      active: data.active && data.status === 'active',
+      teamRevision: data.membershipRevision,
+      occurredAt,
+      eventId,
+    }]);
+  }
+
   async saveNodeChange({ data, occurredAt, eventId }: ProjectionEvent<NodeChangedEvent>) {
     if (!data.items.length) return;
 
@@ -226,7 +304,7 @@ export class MaintenanceProjections {
       .onConflictDoUpdate({
         target: technicianProjections.userId,
         set: fields,
-        setWhere: newerEvent(technicianProjections),
+        setWhere: and(isNull(technicianProjections.teamRevision), newerEvent(technicianProjections)),
       });
   }
 

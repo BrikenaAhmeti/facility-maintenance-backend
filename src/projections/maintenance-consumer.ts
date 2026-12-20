@@ -19,6 +19,7 @@ import {
   ItemSnapshotEvent,
   NodeSnapshotEvent,
 } from './snapshot-events';
+import { ClientTeamSnapshotEvent, PlatformTeamMemberSnapshotEvent } from './team-events';
 
 function subscribe<T extends object>(
   producer: 'identity' | 'property',
@@ -64,6 +65,12 @@ export class MaintenanceConsumer extends EventConsumer {
       ),
       subscribe('identity', 'ClientPlanSnapshot', ClientPlanSnapshotEvent, ({ data }) =>
         projections.saveClientPlan(data),
+      ),
+      subscribe('identity', 'ClientTeamSnapshot', ClientTeamSnapshotEvent, (event) =>
+        projections.saveClientTeam(event),
+      ),
+      subscribe('identity', 'PlatformTeamMemberSnapshot', PlatformTeamMemberSnapshotEvent, (event) =>
+        projections.savePlatformTeamMember(event),
       ),
       ...['UserActivated', 'UserUpdated', 'UserDeactivated'].map((type) =>
         subscribe('identity', type, UserStateEvent, (event) => projections.saveTechnician(event)),
