@@ -24,7 +24,8 @@ import { workOrderDispatchQueue } from '../database/schedule-schema';
 import {
   workOrderAttachmentRecord,
   workOrderAttachments,
-  workOrderEntryRecord,
+  workOrderLogRecord,
+  workOrderPartRecord,
   workOrderLogs,
   workOrderParts,
   workOrderRecord,
@@ -362,8 +363,8 @@ export class GetWorkOrderHandler implements IQueryHandler<GetWorkOrderQuery> {
     return {
       ...workOrderRecord(order),
       history: history.map((entry) => ({ ...entry, occurredAt: entry.occurredAt.toISOString() })),
-      logs: logs.map(workOrderEntryRecord),
-      parts: parts.map(workOrderEntryRecord),
+      logs: logs.map(workOrderLogRecord),
+      parts: parts.map(workOrderPartRecord),
       attachments: await Promise.all(
         attachments.map(async (attachment) =>
           workOrderAttachmentRecord(

@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   bigserial,
+  boolean,
   check,
   index,
   integer,
@@ -16,6 +17,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { LocationSegment } from '../projections/projection-events';
 import { workOrderStatuses } from '../work-orders/work-order-status';
+import type { WorkOrderCharges, WorkOrderSiteUsage } from './work-order-billing-schema';
 
 export const workOrderPriority = pgEnum('work_order_priority', ['low', 'normal', 'high', 'urgent']);
 export const workOrderStatus = pgEnum('work_order_status', workOrderStatuses);
@@ -50,6 +52,8 @@ export const workOrderEventType = pgEnum('work_order_event_type', [
   'WorkOrderCoverageEscalated',
   'WorkOrderUrgentOfferEscalated',
   'WorkOrderMessagePosted',
+  'WorkOrderChargesFinalized',
+  'WorkOrderSiteUsageChanged',
 ]);
 
 function dateTime(name: string) {
@@ -120,6 +124,7 @@ export const workOrderLogs = pgTable(
     authorId: text('author_id').notNull(),
     minutes: integer('minutes').notNull(),
     note: text('note').notNull(),
+    managedCharge: boolean('managed_charge').default(false).notNull(),
     createdAt: dateTime('created_at').defaultNow().notNull(),
   },
   (table) => [
@@ -168,6 +173,7 @@ export const workOrderParts = pgTable(
     name: text('name').notNull(),
     quantity: integer('quantity').notNull(),
     unitPrice: numeric('unit_price', { precision: 12, scale: 2, mode: 'number' }).notNull(),
+    managedCharge: boolean('managed_charge').default(false).notNull(),
     createdAt: dateTime('created_at').defaultNow().notNull(),
   },
   (table) => [
@@ -204,6 +210,29 @@ export const workOrderAttachments = pgTable(
 
 export function workOrderEntryRecord<T extends { createdAt: Date }>({ createdAt, ...entry }: T) {
   return { ...entry, createdAt: createdAt.toISOString() };
+}
+
+export function workOrderLogRecord({
+  id,
+  workOrderId,
+  authorId,
+  minutes,
+  note,
+  createdAt,
+}: typeof workOrderLogs.$inferSelect) {
+  return workOrderEntryRecord({ id, workOrderId, authorId, minutes, note, createdAt });
+}
+
+export function workOrderPartRecord({
+  id,
+  workOrderId,
+  authorId,
+  name,
+  quantity,
+  unitPrice,
+  createdAt,
+}: typeof workOrderParts.$inferSelect) {
+  return workOrderEntryRecord({ id, workOrderId, authorId, name, quantity, unitPrice, createdAt });
 }
 
 export function workOrderAttachmentRecord(
@@ -310,6 +339,8 @@ export type WorkOrderChangeDetails = {
 type WorkOrderEventData =
   | WorkOrderEventIds
   | WorkOrderProtection
+  | WorkOrderCharges
+  | WorkOrderSiteUsage
   | (WorkOrderEventIds & { messageId: string; authorId: string; participantIds: string[] })
   | (WorkOrderEventTarget & { recipientIds: string[] })
   | (WorkOrderEventTarget & {

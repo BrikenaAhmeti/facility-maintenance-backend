@@ -13,6 +13,10 @@ import {
   technicianProjections,
 } from '../database/maintenance-schema';
 import { InvalidEventError } from '../shared/event';
+import {
+  lockWorkOrderSiteUsage,
+  queueWorkOrderSiteUsage,
+} from '../work-orders/work-order-site-usage';
 import type {
   ClientStateEvent,
   ItemEvent,
@@ -208,15 +212,30 @@ export class MaintenanceProjections {
 
   async saveClientPlan(snapshot: ClientPlanSnapshotEvent) {
     const { orgId, membershipRevision: revision } = snapshot;
-    const { rowCount } = await this.database.client
-      .insert(clientPlanProjections)
-      .values({ orgId, revision, snapshot })
-      .onConflictDoUpdate({
-        target: clientPlanProjections.orgId,
-        set: { revision, snapshot },
-        setWhere: lt(clientPlanProjections.revision, revision),
-      });
-    if (rowCount) await this.dashboard.invalidate(orgId);
+    const changed = await this.database.client.transaction(async (transaction) => {
+      await lockWorkOrderSiteUsage(transaction, orgId);
+      const [previous] = await transaction
+        .select({ snapshot: clientPlanProjections.snapshot })
+        .from(clientPlanProjections)
+        .where(eq(clientPlanProjections.orgId, orgId));
+      const { rowCount } = await transaction
+        .insert(clientPlanProjections)
+        .values({ orgId, revision, snapshot })
+        .onConflictDoUpdate({
+          target: clientPlanProjections.orgId,
+          set: { revision, snapshot },
+          setWhere: lt(clientPlanProjections.revision, revision),
+        });
+      if (!rowCount) return false;
+
+      const sites = new Set(
+        [...(previous?.snapshot.sites ?? []), ...snapshot.sites].map(({ ref }) => ref),
+      );
+      const now = new Date();
+      for (const ref of sites) await queueWorkOrderSiteUsage(transaction, orgId, ref, now);
+      return true;
+    });
+    if (changed) await this.dashboard.invalidate(orgId);
   }
 
   async saveClientTeam({

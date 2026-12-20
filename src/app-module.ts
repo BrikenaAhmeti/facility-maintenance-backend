@@ -21,6 +21,12 @@ import {
   AddWorkOrderLogHandler,
   AddWorkOrderPartHandler,
 } from './work-orders/work-order-entries';
+import {
+  ChangeWorkOrderEstimateHandler,
+  EditWorkOrderRatesHandler,
+  ReadWorkOrderEstimateHandler,
+  ReadWorkOrderRatesHandler,
+} from './work-orders/work-order-estimates';
 import { WorkOrderEvents } from './work-orders/work-order-events';
 import {
   ListWorkOrderMessagesHandler,
@@ -60,6 +66,10 @@ import { WorkOrderStorage } from './work-orders/work-order-storage';
     AddWorkOrderLogHandler,
     AddWorkOrderPartHandler,
     AddWorkOrderAttachmentHandler,
+    ReadWorkOrderEstimateHandler,
+    ChangeWorkOrderEstimateHandler,
+    ReadWorkOrderRatesHandler,
+    EditWorkOrderRatesHandler,
     ListWorkOrderMessagesHandler,
     PostWorkOrderMessageHandler,
     WorkOrderEvents,

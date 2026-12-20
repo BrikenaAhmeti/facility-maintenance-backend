@@ -26,6 +26,11 @@ import {
   requireAssignedTechnician,
   requireWorkOrder,
 } from './work-order-access';
+import {
+  acceptManagedVisit,
+  authorizeManagedWork,
+  settleWorkOrderVisit,
+} from './work-order-billing';
 import type { UpdateWorkOrderStatusDto } from './work-order-dto';
 import { previousWorkOrderAssignee, queueWorkOrderEvents } from './work-order-events';
 import { isEligibleForOffer, lockWorkOrderOffer } from './work-order-offers';
@@ -117,6 +122,16 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
       const fields = await this.change(transaction, user, order, change, now);
       if (!fields) return { order, changed: false };
 
+      const performingWork =
+        change.type === 'status_changed' &&
+        ['en_route', 'in_progress', 'done'].includes(change.input.status);
+      if (change.type === 'claimed' || change.type === 'acknowledged' || performingWork) {
+        const visit = await acceptManagedVisit(transaction, { ...order, ...fields }, user.sub, now);
+        if (visit && performingWork) {
+          await authorizeManagedWork(transaction, visit, { checkEstimate: true });
+        }
+      }
+
       const reason = 'reason' in change ? change.reason : undefined;
       const assigned = change.type === 'assigned' || change.type === 'claimed';
       const previousAssigneeId =
@@ -154,6 +169,9 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
         etaMinMinutes: details.etaMinMinutes,
         etaMaxMinutes: details.etaMaxMinutes,
       });
+      if (change.type === 'confirmed' || change.type === 'cancelled') {
+        await settleWorkOrderVisit(transaction, saved, now);
+      }
       if (change.type === 'reopened') await queueWorkOrderDispatch(transaction, saved.id, now);
       if (assigned || change.type === 'cancelled')
         await stopUrgentOfferCheck(transaction, saved.id);

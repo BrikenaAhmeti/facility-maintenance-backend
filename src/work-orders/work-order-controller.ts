@@ -46,6 +46,17 @@ import {
   AddWorkOrderPartCommand,
   type WorkOrderImage,
 } from './work-order-entries';
+import {
+  DecideWorkOrderEstimateDto,
+  EditWorkOrderRatesDto,
+  ProposeWorkOrderEstimateDto,
+} from './work-order-estimate-dto';
+import {
+  ChangeWorkOrderEstimateCommand,
+  EditWorkOrderRatesCommand,
+  ReadWorkOrderEstimateQuery,
+  ReadWorkOrderRatesQuery,
+} from './work-order-estimates';
 import { ListWorkOrderMessagesQuery, PostWorkOrderMessageCommand } from './work-order-messages';
 import { ListWorkOrderOffersQuery } from './work-order-offers';
 import {
@@ -113,10 +124,56 @@ export class WorkOrderController {
     return this.queries.execute(new ListWorkOrderOffersQuery(user));
   }
 
+  @Get('rates')
+  @Roles('platform_admin')
+  @Header('Cache-Control', 'no-store')
+  rates() {
+    return this.queries.execute(new ReadWorkOrderRatesQuery());
+  }
+
+  @Patch('rates')
+  @Roles('platform_admin')
+  editRates(@Body() input: EditWorkOrderRatesDto) {
+    return this.commands.execute(new EditWorkOrderRatesCommand(input));
+  }
+
   @Get(':id')
   @Header('Cache-Control', 'no-store')
   get(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.queries.execute(new GetWorkOrderQuery(user, id));
+  }
+
+  @Get(':id/estimate')
+  @Header('Cache-Control', 'no-store')
+  estimate(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.queries.execute(new ReadWorkOrderEstimateQuery(user, id));
+  }
+
+  @Post(':id/estimate')
+  @Roles('platform_admin', 'dispatcher', 'our_technician')
+  @Header('Cache-Control', 'no-store')
+  proposeEstimate(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: ProposeWorkOrderEstimateDto,
+  ) {
+    return this.commands.execute(
+      new ChangeWorkOrderEstimateCommand(user, id, { type: 'propose', input }),
+    );
+  }
+
+  @Post(':id/estimate/decision')
+  @Roles('client_admin')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  decideEstimate(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: DecideWorkOrderEstimateDto,
+  ) {
+    return this.commands.execute(
+      new ChangeWorkOrderEstimateCommand(user, id, { type: 'decide', input }),
+    );
   }
 
   @Get(':id/messages')

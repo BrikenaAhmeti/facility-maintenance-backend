@@ -14,8 +14,9 @@ import {
   maxWorkOrderImageBytes,
   workOrderAttachmentRecord,
   workOrderAttachments,
-  workOrderEntryRecord,
+  workOrderLogRecord,
   workOrderLogs,
+  workOrderPartRecord,
   workOrderParts,
 } from '../database/work-order-schema';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
@@ -24,6 +25,7 @@ import {
   requireAssignedTechnician,
   requireWorkOrder,
 } from './work-order-access';
+import { acceptManagedVisit, authorizeManagedWork } from './work-order-billing';
 import type {
   AddWorkOrderAttachmentDto,
   AddWorkOrderLogDto,
@@ -31,12 +33,8 @@ import type {
 } from './work-order-dto';
 import { WorkOrderStorage } from './work-order-storage';
 
-export type WorkOrderLogRecord = ReturnType<
-  typeof workOrderEntryRecord<typeof workOrderLogs.$inferSelect>
->;
-export type WorkOrderPartRecord = ReturnType<
-  typeof workOrderEntryRecord<typeof workOrderParts.$inferSelect>
->;
+export type WorkOrderLogRecord = ReturnType<typeof workOrderLogRecord>;
+export type WorkOrderPartRecord = ReturnType<typeof workOrderPartRecord>;
 export type WorkOrderAttachmentRecord = ReturnType<typeof workOrderAttachmentRecord>;
 export type WorkOrderImage = { mimetype: string; size: number; buffer?: Buffer };
 
@@ -63,11 +61,19 @@ export class AddWorkOrderLogHandler implements ICommandHandler<AddWorkOrderLogCo
     return this.database.client.transaction(async (transaction) => {
       const order = await requireWorkOrder(transaction, user, id, true);
       requireAssignedTechnician(user, order);
+      const visit = await acceptManagedVisit(transaction, order, user.sub, new Date());
+      if (visit) await authorizeManagedWork(transaction, visit, { minutes });
       const [log] = await transaction
         .insert(workOrderLogs)
-        .values({ workOrderId: id, authorId: user.sub, minutes, note })
+        .values({
+          workOrderId: id,
+          authorId: user.sub,
+          minutes,
+          note,
+          managedCharge: Boolean(visit),
+        })
         .returning();
-      return workOrderEntryRecord(log);
+      return workOrderLogRecord(log);
     });
   }
 }
@@ -90,11 +96,23 @@ export class AddWorkOrderPartHandler implements ICommandHandler<AddWorkOrderPart
     return this.database.client.transaction(async (transaction) => {
       const order = await requireWorkOrder(transaction, user, id, true);
       requireAssignedTechnician(user, order);
+      const visit = await acceptManagedVisit(transaction, order, user.sub, new Date());
+      if (visit) {
+        const part = { name, quantity, unitPriceCents: Math.round(unitPrice * 100) };
+        await authorizeManagedWork(transaction, visit, { part });
+      }
       const [part] = await transaction
         .insert(workOrderParts)
-        .values({ workOrderId: id, authorId: user.sub, name, quantity, unitPrice })
+        .values({
+          workOrderId: id,
+          authorId: user.sub,
+          name,
+          quantity,
+          unitPrice,
+          managedCharge: Boolean(visit),
+        })
         .returning();
-      return workOrderEntryRecord(part);
+      return workOrderPartRecord(part);
     });
   }
 }

@@ -36,6 +36,7 @@ import {
 } from './work-order-coverage';
 import type { ReportWorkOrderDto } from './work-order-dto';
 import { queueWorkOrderEvents } from './work-order-events';
+import { lockWorkOrderSiteUsage, queueWorkOrderSiteUsage } from './work-order-site-usage';
 
 const hourMs = 60 * 60_000;
 
@@ -225,6 +226,7 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
 
     const readyAt = planOpening(plan, site, now) ?? now;
     const year = now.getUTCFullYear();
+    await lockWorkOrderSiteUsage(transaction, node.clientId);
     const [{ lastNumber }] = await transaction
       .insert(workOrderCounters)
       .values({ year, lastNumber: 1 })
@@ -262,6 +264,7 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
       occurredAt: now,
     });
     await queueWorkOrderEvents(transaction, order, 'WorkOrderCreated', null, now);
+    await queueWorkOrderSiteUsage(transaction, order.clientId, site.ref, now);
     await queueWorkOrderDispatch(transaction, order.id, readyAt);
 
     return { status: 201, body: workOrderRecord(order) };

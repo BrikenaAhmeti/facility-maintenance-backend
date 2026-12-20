@@ -215,6 +215,27 @@ Assigned technicians can add time at `POST /api/v1/work-orders/:id/logs` with `m
 and record parts at `POST /api/v1/work-orders/:id/parts` with `name`, `quantity` and `unitPrice`.
 Minutes and quantity are positive integers. Unit prices support up to two decimal places.
 
+Managed visits are reserved on claim or acknowledgement and also when an assigned technician
+starts work directly. Each site uses its allowance for the Europe/Tirane calendar year.
+Cancellation releases the reservation. Reopening keeps the same reservation, and confirmation
+consumes it once. Each visit includes the first 60 minutes across all work on the ticket.
+
+Platform admins can change the demo defaults at `PATCH /api/v1/work-orders/rates` using
+`hourlyRateCents` or `extraVisitCents`. New reservations use the current rates. The initial
+defaults are €30 per hour and €15 per extra visit.
+
+After acceptance, platform staff can quote `minutes` and `parts` at
+`POST /api/v1/work-orders/:id/estimate`. Each part has a `name`, `quantity` and
+`unitPriceCents`. An extra visit starts with a pending estimate. The owning client admin reviews
+the current revision at `POST /api/v1/work-orders/:id/estimate/decision` with `revision` and
+`decision` set to `approve` or `reject`. `GET /api/v1/work-orders/:id/estimate` returns
+the reservation, current estimate and final charges to authorized users.
+
+Confirmation emits `WorkOrderChargesFinalized` v1 for approved billable work, using actual
+managed time and parts. Self-team work is excluded. Existing entries are kept as recorded.
+`WorkOrderSiteUsageChanged` v1 sends versioned visit totals and unresolved jobs for the site,
+including work awaiting confirmation. A new plan snapshot also refreshes these totals.
+
 `POST /api/v1/work-orders/:id/attachments` accepts multipart fields `file` and `kind`.
 Assigned technicians can upload `before` and `after` images. The reporter and client admin can
 upload `report` images. JPEG, PNG, GIF, WebP, AVIF and HEIC/HEIF files are limited to 5 MiB.
