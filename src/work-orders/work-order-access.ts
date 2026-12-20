@@ -1,7 +1,11 @@
 import { ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { and, eq, or, sql } from 'drizzle-orm';
 import type { DatabaseTransaction } from '../database/database';
-import { clientAccessProjections, clientModeProjections, clientTeamProjections } from '../database/maintenance-schema';
+import {
+  clientAccessProjections,
+  clientModeProjections,
+  clientTeamProjections,
+} from '../database/maintenance-schema';
 import { workOrders, type WorkOrder } from '../database/work-order-schema';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
 import { canScheduleClient, schedulerRoles } from '../scheduling/schedule-team';
@@ -67,7 +71,14 @@ export function workOrderScope({ roles, sub, orgId }: AuthenticatedUser, allowSu
   const client = eq(workOrders.clientId, orgId);
   if (roles.includes('client_admin')) return client;
   if (roles.includes('client_technician')) {
-    return and(client, or(reported, and(assigned, eq(workOrders.team, 'client')), allowSupervising ? supervisorScope(sub) : undefined));
+    return and(
+      client,
+      or(
+        reported,
+        and(assigned, eq(workOrders.team, 'client')),
+        allowSupervising ? supervisorScope(sub) : undefined,
+      ),
+    );
   }
   return roles.includes('client_user') ? and(client, reported) : sql`false`;
 }
@@ -95,8 +106,10 @@ export async function assignmentTeam(
   clientId: string,
   lock = false,
 ): Promise<WorkOrder['team']> {
-  const query = transaction.select({ snapshot: clientAccessProjections.snapshot })
-    .from(clientAccessProjections).where(eq(clientAccessProjections.orgId, clientId));
+  const query = transaction
+    .select({ snapshot: clientAccessProjections.snapshot })
+    .from(clientAccessProjections)
+    .where(eq(clientAccessProjections.orgId, clientId));
   const [client] = await (lock ? query.for('share') : query);
   if (!client) {
     throw new ServiceUnavailableException({
@@ -104,8 +117,13 @@ export async function assignmentTeam(
       message: 'Client maintenance mode is unavailable',
     });
   }
-  if (client.snapshot.mode === 'managed' && user.roles.includes('dispatcher') && !user.orgId) return 'platform';
-  if (client.snapshot.mode === 'self' && await canScheduleClient(transaction, user, clientId, new Date())) return 'client';
+  if (client.snapshot.mode === 'managed' && user.roles.includes('dispatcher') && !user.orgId)
+    return 'platform';
+  if (
+    client.snapshot.mode === 'self' &&
+    (await canScheduleClient(transaction, user, clientId, new Date()))
+  )
+    return 'client';
   throw new ForbiddenException('Technician assignment is forbidden for this work order');
 }
 

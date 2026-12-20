@@ -263,7 +263,11 @@ type WorkOrderEventData =
   | WorkOrderEventIds
   | WorkOrderProtection
   | (WorkOrderEventIds & { recipientIds: string[] })
-  | (WorkOrderEventIds & { team: WorkOrder['team']; cityCode: string; reason: 'uncovered_shift' | 'service_hours_unavailable' })
+  | (WorkOrderEventIds & {
+      team: WorkOrder['team'];
+      cityCode: string;
+      reason: 'uncovered_shift' | 'service_hours_unavailable';
+    })
   | (Omit<WorkOrderRecord, 'id'> &
       WorkOrderEventIds & {
         fromStatus?: WorkOrder['status'];

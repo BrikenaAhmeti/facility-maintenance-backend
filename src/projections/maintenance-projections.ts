@@ -41,24 +41,27 @@ function saveTeamTechnicians(
   transaction: ProjectionTransaction | Database['client'],
   rows: (typeof technicianProjections.$inferInsert)[],
 ) {
-  return transaction.insert(technicianProjections).values(rows).onConflictDoUpdate({
-    target: technicianProjections.userId,
-    set: {
-      orgId: excluded(technicianProjections.orgId),
-      role: excluded(technicianProjections.role),
-      skills: excluded(technicianProjections.skills),
-      cityCodes: excluded(technicianProjections.cityCodes),
-      allSkills: excluded(technicianProjections.allSkills),
-      active: excluded(technicianProjections.active),
-      teamRevision: excluded(technicianProjections.teamRevision),
-      occurredAt: excluded(technicianProjections.occurredAt),
-      eventId: excluded(technicianProjections.eventId),
-    },
-    setWhere: or(
-      isNull(technicianProjections.teamRevision),
-      lt(technicianProjections.teamRevision, excluded(technicianProjections.teamRevision)),
-    ),
-  });
+  return transaction
+    .insert(technicianProjections)
+    .values(rows)
+    .onConflictDoUpdate({
+      target: technicianProjections.userId,
+      set: {
+        orgId: excluded(technicianProjections.orgId),
+        role: excluded(technicianProjections.role),
+        skills: excluded(technicianProjections.skills),
+        cityCodes: excluded(technicianProjections.cityCodes),
+        allSkills: excluded(technicianProjections.allSkills),
+        active: excluded(technicianProjections.active),
+        teamRevision: excluded(technicianProjections.teamRevision),
+        occurredAt: excluded(technicianProjections.occurredAt),
+        eventId: excluded(technicianProjections.eventId),
+      },
+      setWhere: or(
+        isNull(technicianProjections.teamRevision),
+        lt(technicianProjections.teamRevision, excluded(technicianProjections.teamRevision)),
+      ),
+    });
 }
 
 function saveLocations(
@@ -209,7 +212,11 @@ export class MaintenanceProjections {
       });
   }
 
-  async saveClientTeam({ data: snapshot, occurredAt, eventId }: ProjectionEvent<ClientTeamSnapshotEvent>) {
+  async saveClientTeam({
+    data: snapshot,
+    occurredAt,
+    eventId,
+  }: ProjectionEvent<ClientTeamSnapshotEvent>) {
     const { orgId, membershipRevision: revision } = snapshot;
     await this.database.client.transaction(async (transaction) => {
       const [saved] = await transaction
@@ -225,40 +232,59 @@ export class MaintenanceProjections {
 
       const members = snapshot.members.filter(({ role }) => role === 'client_technician');
       const ids = members.map(({ userId }) => userId);
-      await transaction.update(technicianProjections)
+      await transaction
+        .update(technicianProjections)
         .set({ active: false, teamRevision: revision, occurredAt, eventId })
-        .where(and(eq(technicianProjections.orgId, orgId), ids.length ? notInArray(technicianProjections.userId, ids) : undefined));
+        .where(
+          and(
+            eq(technicianProjections.orgId, orgId),
+            ids.length ? notInArray(technicianProjections.userId, ids) : undefined,
+          ),
+        );
       if (!members.length) return;
 
-      await saveTeamTechnicians(transaction, members.map((member) => ({
-        userId: member.userId,
-        orgId,
-        role: 'client_technician',
-        skills: member.skills,
-        cityCodes: member.cityCodes,
-        allSkills: member.allSkills,
-        active: snapshot.active && snapshot.mode === 'self' && member.active && member.status === 'active',
-        teamRevision: revision,
-        occurredAt,
-        eventId,
-      })));
+      await saveTeamTechnicians(
+        transaction,
+        members.map((member) => ({
+          userId: member.userId,
+          orgId,
+          role: 'client_technician',
+          skills: member.skills,
+          cityCodes: member.cityCodes,
+          allSkills: member.allSkills,
+          active:
+            snapshot.active &&
+            snapshot.mode === 'self' &&
+            member.active &&
+            member.status === 'active',
+          teamRevision: revision,
+          occurredAt,
+          eventId,
+        })),
+      );
     });
   }
 
-  async savePlatformTeamMember({ data, occurredAt, eventId }: ProjectionEvent<PlatformTeamMemberSnapshotEvent>) {
+  async savePlatformTeamMember({
+    data,
+    occurredAt,
+    eventId,
+  }: ProjectionEvent<PlatformTeamMemberSnapshotEvent>) {
     if (data.role !== 'our_technician') return;
-    await saveTeamTechnicians(this.database.client, [{
-      userId: data.userId,
-      orgId: null,
-      role: data.role,
-      skills: data.skills,
-      cityCodes: data.cityCodes,
-      allSkills: data.allSkills,
-      active: data.active && data.status === 'active',
-      teamRevision: data.membershipRevision,
-      occurredAt,
-      eventId,
-    }]);
+    await saveTeamTechnicians(this.database.client, [
+      {
+        userId: data.userId,
+        orgId: null,
+        role: data.role,
+        skills: data.skills,
+        cityCodes: data.cityCodes,
+        allSkills: data.allSkills,
+        active: data.active && data.status === 'active',
+        teamRevision: data.membershipRevision,
+        occurredAt,
+        eventId,
+      },
+    ]);
   }
 
   async saveNodeChange({ data, occurredAt, eventId }: ProjectionEvent<NodeChangedEvent>) {
@@ -304,7 +330,10 @@ export class MaintenanceProjections {
       .onConflictDoUpdate({
         target: technicianProjections.userId,
         set: fields,
-        setWhere: and(isNull(technicianProjections.teamRevision), newerEvent(technicianProjections)),
+        setWhere: and(
+          isNull(technicianProjections.teamRevision),
+          newerEvent(technicianProjections),
+        ),
       });
   }
 

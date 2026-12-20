@@ -6,6 +6,7 @@ import {
 import { Query, QueryHandler, type IQueryHandler } from '@nestjs/cqrs';
 import {
   and,
+  arrayContains,
   asc,
   count,
   desc,
@@ -16,6 +17,7 @@ import {
   isNull,
   lt,
   lte,
+  ne,
   or,
   sql,
 } from 'drizzle-orm';
@@ -26,6 +28,7 @@ import {
   nodeProjections,
   technicianProjections,
 } from '../database/maintenance-schema';
+import { workOrderDispatchQueue } from '../database/schedule-schema';
 import {
   workOrderAttachmentRecord,
   workOrderAttachments,
@@ -40,11 +43,8 @@ import {
 import type { AuthenticatedUser } from '../shared/auth-decorators';
 import { RedisClient } from '../shared/redis-client';
 import { dispatchEligibility, technicianWorkload } from '../scheduling/work-order-dispatch';
-import {
-  assignmentTeam,
-  requireWorkOrder,
-  workOrderScope,
-} from './work-order-access';
+import { canScheduleClient, technicianScope } from '../scheduling/schedule-team';
+import { assignmentTeam, requireWorkOrder, workOrderScope } from './work-order-access';
 import { activeClientMember, currentPaidPlan, siteRoot, siteRootJoin } from './work-order-coverage';
 import type { ListWorkOrdersDto } from './work-order-dto';
 import type {
@@ -162,6 +162,82 @@ export class ListSharedWorkOrdersQuery extends Query<SharedWorkOrder[]> {
   }
 }
 
+type DispatchNotice = {
+  id: string;
+  number: string;
+  title: string;
+  outcome: NonNullable<typeof workOrderDispatchQueue.$inferSelect.outcome>;
+};
+
+export class ListDispatchNoticesQuery extends Query<DispatchNotice[]> {
+  constructor(readonly user: AuthenticatedUser) {
+    super();
+  }
+}
+
+@QueryHandler(ListDispatchNoticesQuery)
+export class ListDispatchNoticesHandler implements IQueryHandler<ListDispatchNoticesQuery> {
+  constructor(private readonly database: Database) {}
+
+  execute({ user }: ListDispatchNoticesQuery) {
+    return this.database.client.transaction(
+      async (transaction) => {
+        const orgId = typeof user.orgId === 'string' ? user.orgId : null;
+        const mode = orgId ? 'self' : 'managed';
+        const now = new Date();
+        if (orgId) {
+          const [client] = await transaction
+            .select({ access: clientAccessProjections.snapshot })
+            .from(clientAccessProjections)
+            .where(eq(clientAccessProjections.orgId, orgId));
+          if (client?.access.mode !== 'self' || !activeClientMember(client.access, user, now))
+            return [];
+        }
+        const manager = orgId
+          ? await canScheduleClient(transaction, user, orgId, now)
+          : user.roles.includes('dispatcher');
+        const offers = user.roles.includes(orgId ? 'client_technician' : 'our_technician')
+          ? and(
+              arrayContains(workOrderDispatchQueue.recipientIds, [user.sub]),
+              sql`exists (select 1 from ${technicianProjections}
+              where ${technicianScope(orgId)} and ${technicianProjections.userId} = ${user.sub}
+              and ${technicianProjections.active})`,
+            )
+          : undefined;
+        if (!manager && !offers) return [];
+
+        const notices = await transaction
+          .select({
+            id: workOrders.id,
+            number: workOrders.number,
+            title: workOrders.title,
+            outcome: workOrderDispatchQueue.outcome,
+          })
+          .from(workOrderDispatchQueue)
+          .innerJoin(workOrders, eq(workOrders.id, workOrderDispatchQueue.workOrderId))
+          .innerJoin(
+            clientAccessProjections,
+            eq(clientAccessProjections.orgId, workOrders.clientId),
+          )
+          .where(
+            and(
+              inArray(workOrders.status, ['reported', 'reopened']),
+              orgId ? eq(workOrders.clientId, orgId) : undefined,
+              eq(sql<string>`${clientAccessProjections.snapshot}->>'mode'`, mode),
+              or(offers, manager ? ne(workOrderDispatchQueue.outcome, 'offered') : undefined),
+            ),
+          )
+          .orderBy(desc(workOrderDispatchQueue.readyAt), desc(workOrders.id))
+          .limit(25);
+        return notices.flatMap(({ outcome, ...notice }) =>
+          outcome ? [{ ...notice, outcome }] : [],
+        );
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+  }
+}
+
 @QueryHandler(ListSharedWorkOrdersQuery)
 export class ListSharedWorkOrdersHandler implements IQueryHandler<ListSharedWorkOrdersQuery> {
   constructor(private readonly database: Database) {}
@@ -267,7 +343,11 @@ export class GetWorkOrderHandler implements IQueryHandler<GetWorkOrderQuery> {
     const { order, history, logs, parts, attachments } = await this.database.client.transaction(
       async (transaction) => {
         const order = await requireWorkOrder(transaction, user, id, false, true);
-        if (user.roles.includes('client_technician') && order.assigneeId !== user.sub && order.reporterId !== user.sub) {
+        if (
+          user.roles.includes('client_technician') &&
+          order.assigneeId !== user.sub &&
+          order.reporterId !== user.sub
+        ) {
           return { order, history: [], logs: [], parts: [], attachments: [] };
         }
         const history = await transaction
@@ -346,9 +426,16 @@ export class SuggestTechniciansHandler implements IQueryHandler<SuggestTechnicia
         const team = await assignmentTeam(transaction, user, clientId);
         const eligible = await dispatchEligibility(transaction, order, new Date());
         const members = eligible?.team === team ? eligible.technicians : [];
-        const workload = await technicianWorkload(transaction, members.map(({ userId }) => userId));
+        const workload = await technicianWorkload(
+          transaction,
+          members.map(({ userId }) => userId),
+        );
         const technicians = members.map(({ userId, orgId, role, skills }) => ({
-          userId, orgId, role, skills, openJobs: workload.get(userId) ?? 0,
+          userId,
+          orgId,
+          role,
+          skills,
+          openJobs: workload.get(userId) ?? 0,
         }));
         const scope = team === 'platform' ? 'platform' : `client:${encodeURIComponent(clientId)}`;
         return {

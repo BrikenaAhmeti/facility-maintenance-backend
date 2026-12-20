@@ -4,15 +4,25 @@ export const scheduleTimeZone = 'Europe/Tirane';
 export const minutesPerDay = 1440;
 const minuteMs = 60_000;
 const dayMs = minutesPerDay * minuteMs;
-const localFormat = new Intl.DateTimeFormat('en-GB', {
-  timeZone: scheduleTimeZone,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function dateFormatter(timeZone: string) {
+  let formatter = formatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    formatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
 
 export const shiftTemplates = [0, 360, 720, 1080].map((startMinute) => ({
   startMinute,
@@ -31,42 +41,57 @@ export function weekday(date: string) {
   return new Date(dateValue(date)).getUTCDay() || 7;
 }
 
-export function localTime(instant: Date) {
-  const parts = Object.fromEntries(localFormat.formatToParts(instant).map(({ type, value }) => [type, value]));
+export function localTime(instant: Date, timeZone = scheduleTimeZone) {
+  const parts = Object.fromEntries(
+    dateFormatter(timeZone)
+      .formatToParts(instant)
+      .map(({ type, value }) => [type, value]),
+  );
   const date = `${parts.year}-${parts.month}-${parts.day}`;
-  return { date, weekday: weekday(date), minute: Number(parts.hour) * 60 + Number(parts.minute) };
+  const minute = Number(parts.hour) * 60 + Number(parts.minute);
+  return { date, weekday: weekday(date), minute, seconds: minute * 60 + Number(parts.second) };
 }
 
-function minuteOffset(instant: number) {
-  const { date, minute } = localTime(new Date(instant));
-  return dateValue(date) + minute * minuteMs - instant;
+function timeOffset(instant: number, timeZone: string) {
+  const { date, seconds } = localTime(new Date(instant), timeZone);
+  return dateValue(date) + seconds * 1_000 - instant;
 }
 
-function localInstant(date: string, minute: number) {
-  const target = dateValue(date) + minute * minuteMs;
-  const before = target - minuteOffset(target - dayMs);
-  const after = target - minuteOffset(target + dayMs);
-  const exact = [before, after].filter((instant) => instant + minuteOffset(instant) === target);
-  return exact.length ? Math.min(...exact) : Math.max(before, after);
+function localInstants(date: string, seconds: number, timeZone: string) {
+  const target = dateValue(date) + seconds * 1_000;
+  const before = target - timeOffset(target - dayMs, timeZone);
+  const after = target - timeOffset(target + dayMs, timeZone);
+  const exact = [before, after].filter(
+    (instant) => instant + timeOffset(instant, timeZone) === target,
+  );
+  return exact.length ? exact : [Math.max(before, after)];
 }
 
-function clockMinute(time: string) {
-  const [hour, minute] = time.split(':').map(Number);
-  return hour * 60 + minute;
+function secondsAt(time: string) {
+  const [hour, minute, second = 0] = time.split(':').map(Number);
+  return (hour * 60 + minute) * 60 + second;
 }
 
 export function planOpening(plan: ClientPlanSnapshotEvent, site: PlanSite, now: Date) {
-  if (plan.mode === 'self' || site.addOns.some(({ code }) => code === 'round_the_clock')) return now;
-  const local = localTime(now);
+  if (plan.mode === 'self' || site.addOns.some(({ code }) => code === 'round_the_clock'))
+    return now;
   let next = Infinity;
-  for (const { isoWeekday, opensAt, closesAt } of plan.hours ?? []) {
-    const start = clockMinute(opensAt);
-    const end = clockMinute(closesAt);
+  for (const { isoWeekday, opensAt, closesAt, timeZone } of plan.hours ?? []) {
+    const local = localTime(now, timeZone);
+    const start = secondsAt(opensAt);
+    const end = secondsAt(closesAt);
     if (start >= end) continue;
-    let days = (isoWeekday - local.weekday + 7) % 7;
-    if (days === 0 && start <= local.minute && local.minute < end) return now;
-    if (days === 0 && local.minute >= end) days = 7;
-    next = Math.min(next, localInstant(addDays(local.date, days), start));
+    const days = (isoWeekday - local.weekday + 7) % 7;
+    if (days === 0 && start <= local.seconds && local.seconds < end) return now;
+    const upcoming = localInstants(addDays(local.date, days), start, timeZone).filter(
+      (instant) => instant > now.getTime(),
+    );
+    next = Math.min(
+      next,
+      ...(upcoming.length
+        ? upcoming
+        : localInstants(addDays(local.date, days + 7), start, timeZone)),
+    );
   }
   return Number.isFinite(next) ? new Date(next) : null;
 }

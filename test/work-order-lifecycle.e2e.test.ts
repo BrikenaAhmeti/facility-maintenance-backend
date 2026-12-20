@@ -14,6 +14,7 @@ import {
   itemProjections,
   technicianProjections,
 } from '../src/database/maintenance-schema';
+import { shifts } from '../src/database/schedule-schema';
 import {
   workOrderEvents,
   workOrderReceipts,
@@ -175,7 +176,13 @@ test(
       unskilledId,
       otherClientTechId,
     );
-    const technician = { ...event, role: 'our_technician' as const, skills: [skill], active: true };
+    const technician = {
+      ...event,
+      role: 'our_technician' as const,
+      skills: [skill],
+      cityCodes: ['tirana'],
+      active: true,
+    };
     await database.insert(technicianProjections).values([
       { ...technician, userId: firstTech.id },
       { ...technician, userId: secondTech.id },
@@ -184,6 +191,24 @@ test(
       { ...technician, userId: inactiveId, active: false },
       { ...technician, userId: unskilledId, skills: ['plumbing'] },
     ]);
+    await database.insert(shifts).values(
+      [
+        firstTech,
+        secondTech,
+        clientTech,
+        { id: inactiveId, orgId: null },
+        { id: unskilledId, orgId: null },
+      ].flatMap(({ id, orgId }) =>
+        Array.from({ length: 7 }, (_, day) => ({
+          orgId,
+          technicianId: id,
+          cityCode: 'tirana',
+          weekday: day + 1,
+          startMinute: 0,
+          endMinute: 1440,
+        })),
+      ),
+    );
 
     const channel = await app.get(RabbitMqClient).createConfirmChannel();
     const { queue } = await channel.assertQueue('', { exclusive: true });

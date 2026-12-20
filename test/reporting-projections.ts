@@ -74,7 +74,15 @@ export function reportingClient(
     items: [],
     addOns: [],
     limits: null,
-    hours: [],
+    hours:
+      mode === 'managed'
+        ? Array.from({ length: 7 }, (_, day) => ({
+            isoWeekday: day + 1,
+            opensAt: '00:00:00',
+            closesAt: '24:00:00',
+            timeZone: 'Europe/Tirane',
+          }))
+        : [],
   };
   return { access, plan };
 }

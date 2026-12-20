@@ -69,8 +69,11 @@ export class MaintenanceConsumer extends EventConsumer {
       subscribe('identity', 'ClientTeamSnapshot', ClientTeamSnapshotEvent, (event) =>
         projections.saveClientTeam(event),
       ),
-      subscribe('identity', 'PlatformTeamMemberSnapshot', PlatformTeamMemberSnapshotEvent, (event) =>
-        projections.savePlatformTeamMember(event),
+      subscribe(
+        'identity',
+        'PlatformTeamMemberSnapshot',
+        PlatformTeamMemberSnapshotEvent,
+        (event) => projections.savePlatformTeamMember(event),
       ),
       ...['UserActivated', 'UserUpdated', 'UserDeactivated'].map((type) =>
         subscribe('identity', type, UserStateEvent, (event) => projections.saveTechnician(event)),

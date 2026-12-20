@@ -50,6 +50,13 @@
       "when": 1797766377774,
       "tag": "0006_team-rotas",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797781764120,
+      "tag": "0007_dispatch-notices",
+      "breakpoints": true
     }
   ]
 }

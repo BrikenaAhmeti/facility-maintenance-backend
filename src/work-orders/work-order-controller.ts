@@ -46,6 +46,7 @@ import {
 } from './work-order-entries';
 import {
   GetWorkOrderQuery,
+  ListDispatchNoticesQuery,
   ListSharedWorkOrdersQuery,
   ListWorkOrdersQuery,
   SuggestTechniciansQuery,
@@ -92,6 +93,13 @@ export class WorkOrderController {
   @Header('Cache-Control', 'no-store')
   listShared(@CurrentUser() user: AuthenticatedUser) {
     return this.queries.execute(new ListSharedWorkOrdersQuery(user));
+  }
+
+  @Get('dispatch-notices')
+  @Roles('dispatcher', 'our_technician', 'client_admin', 'client_technician')
+  @Header('Cache-Control', 'no-store')
+  dispatchNotices(@CurrentUser() user: AuthenticatedUser) {
+    return this.queries.execute(new ListDispatchNoticesQuery(user));
   }
 
   @Get(':id')

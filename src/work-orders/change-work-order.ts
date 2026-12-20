@@ -100,16 +100,21 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
             ? order.status
             : transitionWorkOrder(order.status, 'assigned');
         const eligibility = await dispatchEligibility(transaction, order, now, true);
-        const technician = eligibility?.team === team
-          ? eligibility.technicians.find(({ userId }) => userId === change.assigneeId)
-          : undefined;
+        const technician =
+          eligibility?.team === team
+            ? eligibility.technicians.find(({ userId }) => userId === change.assigneeId)
+            : undefined;
         if (!technician) {
           throw new UnprocessableEntityException({
             code: 'WORK_ORDER_TECHNICIAN_INELIGIBLE',
             message: 'Technician is unavailable for this work order',
           });
         }
-        if (status === order.status && team === order.team && technician.userId === order.assigneeId)
+        if (
+          status === order.status &&
+          team === order.team &&
+          technician.userId === order.assigneeId
+        )
           return;
         return { status, team, assigneeId: technician.userId, acknowledgedAt: null };
       }

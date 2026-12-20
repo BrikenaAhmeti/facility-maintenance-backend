@@ -1,14 +1,37 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { CurrentUser, Roles, type AuthenticatedUser } from '../shared/auth-decorators';
 import { ChangeScheduleCommand, ReadScheduleQuery } from './schedule-commands';
-import { AbsenceDto, ScheduleQueryDto, ScheduleSettingsDto, ShiftDateDto, ShiftDto, SubstituteDto } from './schedule-dto';
+import {
+  AbsenceDto,
+  ScheduleQueryDto,
+  ScheduleSettingsDto,
+  ShiftDateDto,
+  ShiftDto,
+  SubstituteDto,
+} from './schedule-dto';
 import { schedulerRoles } from './schedule-team';
 
 @Controller('schedules')
 @Roles(...schedulerRoles)
 export class ScheduleController {
-  constructor(private readonly commands: CommandBus, private readonly queries: QueryBus) {}
+  constructor(
+    private readonly commands: CommandBus,
+    private readonly queries: QueryBus,
+  ) {}
 
   @Get()
   @Header('Cache-Control', 'no-store')
@@ -24,7 +47,11 @@ export class ScheduleController {
 
   @Put('shifts/:id')
   @HttpCode(204)
-  update(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body() input: ShiftDto) {
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: ShiftDto,
+  ) {
     return this.commands.execute(new ChangeScheduleCommand(user, { type: 'saveShift', id, input }));
   }
 
@@ -37,19 +64,29 @@ export class ScheduleController {
   @Put('absences/:technicianId/:date')
   @HttpCode(204)
   markAbsent(@CurrentUser() user: AuthenticatedUser, @Param() input: AbsenceDto) {
-    return this.commands.execute(new ChangeScheduleCommand(user, { type: 'absence', input, absent: true }));
+    return this.commands.execute(
+      new ChangeScheduleCommand(user, { type: 'absence', input, absent: true }),
+    );
   }
 
   @Delete('absences/:technicianId/:date')
   @HttpCode(204)
   clearAbsence(@CurrentUser() user: AuthenticatedUser, @Param() input: AbsenceDto) {
-    return this.commands.execute(new ChangeScheduleCommand(user, { type: 'absence', input, absent: false }));
+    return this.commands.execute(
+      new ChangeScheduleCommand(user, { type: 'absence', input, absent: false }),
+    );
   }
 
   @Put('shifts/:id/substitutions/:date')
   @HttpCode(204)
-  replace(@CurrentUser() user: AuthenticatedUser, @Param() { id, date }: ShiftDateDto, @Body() { technicianId }: SubstituteDto) {
-    return this.commands.execute(new ChangeScheduleCommand(user, { type: 'substitute', id, date, technicianId }));
+  replace(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param() { id, date }: ShiftDateDto,
+    @Body() { technicianId }: SubstituteDto,
+  ) {
+    return this.commands.execute(
+      new ChangeScheduleCommand(user, { type: 'substitute', id, date, technicianId }),
+    );
   }
 
   @Delete('shifts/:id/substitutions/:date')
@@ -60,7 +97,12 @@ export class ScheduleController {
 
   @Patch('settings')
   @HttpCode(204)
-  settings(@CurrentUser() user: AuthenticatedUser, @Body() { notifyAllQualified }: ScheduleSettingsDto) {
-    return this.commands.execute(new ChangeScheduleCommand(user, { type: 'settings', enabled: notifyAllQualified }));
+  settings(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() { notifyAllQualified }: ScheduleSettingsDto,
+  ) {
+    return this.commands.execute(
+      new ChangeScheduleCommand(user, { type: 'settings', enabled: notifyAllQualified }),
+    );
   }
 }

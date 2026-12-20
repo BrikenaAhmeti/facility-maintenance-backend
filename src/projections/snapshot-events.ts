@@ -12,6 +12,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  IsTimeZone,
   IsUUID,
   Matches,
   Max,
@@ -177,6 +178,9 @@ class PlanHours {
 
   @Matches(/^(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?|24:00(?::00)?)$/)
   closesAt!: string;
+
+  @IsTimeZone()
+  timeZone!: string;
 }
 
 export class ClientPlanSnapshotEvent extends ClientSnapshotEvent {
