@@ -54,6 +54,7 @@ export const workOrderEventType = pgEnum('work_order_event_type', [
   'WorkOrderMessagePosted',
   'WorkOrderChargesFinalized',
   'WorkOrderSiteUsageChanged',
+  'AuditRecorded',
 ]);
 
 function dateTime(name: string) {
@@ -336,11 +337,22 @@ export type WorkOrderChangeDetails = {
   etaMaxMinutes?: number;
 };
 
+export type WorkOrderDownloadAudit = {
+  actor: string;
+  clientId: string | null;
+  action: 'work_order.pdf_download' | 'work_order.csv_download';
+  target: { type: 'work_order' | 'work_order_export'; id: string };
+  outcome: 'succeeded';
+  correlationId: string;
+  changedFields: string[];
+};
+
 type WorkOrderEventData =
   | WorkOrderEventIds
   | WorkOrderProtection
   | WorkOrderCharges
   | WorkOrderSiteUsage
+  | WorkOrderDownloadAudit
   | (WorkOrderEventIds & { messageId: string; authorId: string; participantIds: string[] })
   | (WorkOrderEventTarget & { recipientIds: string[] })
   | (WorkOrderEventTarget & {

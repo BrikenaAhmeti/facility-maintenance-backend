@@ -1,18 +1,6 @@
 import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import { Query, QueryHandler, type IQueryHandler } from '@nestjs/cqrs';
-import {
-  and,
-  arrayContains,
-  asc,
-  count,
-  desc,
-  eq,
-  inArray,
-  isNull,
-  ne,
-  or,
-  sql,
-} from 'drizzle-orm';
+import { and, arrayContains, count, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { Database } from '../database/database';
 import {
   clientAccessProjections,
@@ -25,12 +13,9 @@ import {
   workOrderAttachmentRecord,
   workOrderAttachments,
   workOrderLogRecord,
-  workOrderPartRecord,
   workOrderLogs,
-  workOrderParts,
   workOrderRecord,
   workOrders,
-  workOrderStatusHistory,
   type WorkOrderRecord,
 } from '../database/work-order-schema';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
@@ -39,13 +24,10 @@ import { dispatchEligibility, technicianWorkload } from '../scheduling/work-orde
 import { canScheduleClient, technicianScope } from '../scheduling/schedule-team';
 import { assignmentTeam, requireWorkOrder } from './work-order-access';
 import { activeClientMember, currentPaidPlan, siteRoot, siteRootJoin } from './work-order-coverage';
+import { readWorkOrderDetails, type WorkOrderDetails } from './work-order-detail';
 import type { ListWorkOrdersDto } from './work-order-dto';
-import type {
-  WorkOrderAttachmentRecord,
-  WorkOrderLogRecord,
-  WorkOrderPartRecord,
-} from './work-order-entries';
-import { normalizeWorkOrderFilters, readWorkOrders } from './work-order-filters';
+import type { WorkOrderAttachmentRecord, WorkOrderLogRecord } from './work-order-entries';
+import { normalizeWorkOrderFilters, readWorkOrders, workOrderSort } from './work-order-filters';
 import { WorkOrderStorage } from './work-order-storage';
 
 type WorkOrderPage = {
@@ -58,13 +40,6 @@ type WorkOrderPage = {
 };
 
 type SharedWorkOrder = Pick<WorkOrderRecord, 'number' | 'category' | 'status'> & { place: string };
-
-type WorkOrderHistoryEntry = Omit<
-  typeof workOrderStatusHistory.$inferSelect,
-  'sequence' | 'occurredAt'
-> & {
-  occurredAt: string;
-};
 
 type SuggestedTechnician = Pick<
   typeof technicianProjections.$inferSelect,
@@ -88,19 +63,10 @@ export class ListWorkOrdersHandler implements IQueryHandler<ListWorkOrdersQuery>
 
   execute({ user, filters }: ListWorkOrdersQuery) {
     const { page, pageSize, sortBy, sortOrder, ...requestFilters } = filters;
-    const sort = sortOrder === 'asc' ? asc : desc;
     const scoped = normalizeWorkOrderFilters(user, requestFilters);
     return this.database.client.transaction(
       async (transaction) => {
         const filtered = readWorkOrders(transaction, user, scoped, new Date());
-        const orderBy =
-          sortBy === 'assignment'
-            ? [
-                sort(sql`${filtered.assigneeId} is not null`),
-                desc(filtered.createdAt),
-                desc(filtered.id),
-              ]
-            : [sort(filtered[sortBy]), sort(filtered.id)];
         const [{ total }] = await transaction
           .with(filtered)
           .select({ total: count() })
@@ -109,7 +75,7 @@ export class ListWorkOrdersHandler implements IQueryHandler<ListWorkOrdersQuery>
           .with(filtered)
           .select()
           .from(filtered)
-          .orderBy(...orderBy)
+          .orderBy(...workOrderSort(filtered, sortBy, sortOrder))
           .limit(pageSize)
           .offset((page - 1) * pageSize);
         return {
@@ -288,12 +254,11 @@ export class ListSharedWorkOrdersHandler implements IQueryHandler<ListSharedWork
 }
 
 export class GetWorkOrderQuery extends Query<
-  WorkOrderRecord & {
-    history: WorkOrderHistoryEntry[];
-    logs: WorkOrderLogRecord[];
-    parts: WorkOrderPartRecord[];
-    attachments: WorkOrderAttachmentRecord[];
-  }
+  WorkOrderRecord &
+    WorkOrderDetails & {
+      logs: WorkOrderLogRecord[];
+      attachments: WorkOrderAttachmentRecord[];
+    }
 > {
   constructor(
     readonly user: AuthenticatedUser,
@@ -311,60 +276,30 @@ export class GetWorkOrderHandler implements IQueryHandler<GetWorkOrderQuery> {
   ) {}
 
   async execute({ user, id }: GetWorkOrderQuery) {
-    const { order, history, logs, parts, attachments } = await this.database.client.transaction(
+    const { order, details, logs, attachments } = await this.database.client.transaction(
       async (transaction) => {
         const order = await requireWorkOrder(transaction, user, id, false, true);
-        if (
-          user.roles.includes('client_technician') &&
-          order.assigneeId !== user.sub &&
-          order.reporterId !== user.sub
-        ) {
-          return { order, history: [], logs: [], parts: [], attachments: [] };
-        }
-        const history = await transaction
-          .select({
-            id: workOrderStatusHistory.id,
-            workOrderId: workOrderStatusHistory.workOrderId,
-            fromStatus: workOrderStatusHistory.fromStatus,
-            toStatus: workOrderStatusHistory.toStatus,
-            action: workOrderStatusHistory.action,
-            actorId: workOrderStatusHistory.actorId,
-            assigneeId: workOrderStatusHistory.assigneeId,
-            reason: workOrderStatusHistory.reason,
-            etaMinMinutes: workOrderStatusHistory.etaMinMinutes,
-            etaMaxMinutes: workOrderStatusHistory.etaMaxMinutes,
-            note: workOrderStatusHistory.note,
-            workSummary: workOrderStatusHistory.workSummary,
-            occurredAt: workOrderStatusHistory.occurredAt,
-          })
-          .from(workOrderStatusHistory)
-          .where(eq(workOrderStatusHistory.workOrderId, id))
-          .orderBy(workOrderStatusHistory.sequence);
+        const details = (await readWorkOrderDetails(transaction, user, [order])).get(id);
+        if (!details) return { order, details, logs: [], attachments: [] };
         const logs = await transaction
           .select()
           .from(workOrderLogs)
           .where(eq(workOrderLogs.workOrderId, id))
           .orderBy(workOrderLogs.createdAt, workOrderLogs.id);
-        const parts = await transaction
-          .select()
-          .from(workOrderParts)
-          .where(eq(workOrderParts.workOrderId, id))
-          .orderBy(workOrderParts.createdAt, workOrderParts.id);
         const attachments = await transaction
           .select()
           .from(workOrderAttachments)
           .where(eq(workOrderAttachments.workOrderId, id))
           .orderBy(workOrderAttachments.createdAt, workOrderAttachments.id);
-        return { order, history, logs, parts, attachments };
+        return { order, details, logs, attachments };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
 
     return {
       ...workOrderRecord(order),
-      history: history.map((entry) => ({ ...entry, occurredAt: entry.occurredAt.toISOString() })),
+      ...(details ?? { history: [], parts: [] }),
       logs: logs.map(workOrderLogRecord),
-      parts: parts.map(workOrderPartRecord),
       attachments: await Promise.all(
         attachments.map(async (attachment) =>
           workOrderAttachmentRecord(

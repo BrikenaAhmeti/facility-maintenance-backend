@@ -17,6 +17,7 @@ import {
   workOrderReceipts,
   workOrders,
   workOrderStatusHistory,
+  type WorkOrder,
   type WorkOrderReport,
 } from '../database/work-order-schema';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
@@ -40,7 +41,11 @@ import { lockWorkOrderSiteUsage, queueWorkOrderSiteUsage } from './work-order-si
 
 const hourMs = 60 * 60_000;
 
-function failure(status: 404 | 422, code: string, message: string): WorkOrderReport {
+function failure(
+  status: 404 | 422,
+  code: string,
+  message: string,
+): Extract<WorkOrderReport, { status: 404 | 422 }> {
   return { status, body: { code, message } };
 }
 
@@ -90,7 +95,23 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
           .where(and(eq(workOrderReceipts.key, key), gt(workOrderReceipts.expiresAt, now)));
         if (previous) return { ...previous, clientId: null };
 
-        const response = await this.report(transaction, command, now);
+        const target = await resolveReportTarget(transaction, command.input, { user }, now);
+        const response: WorkOrderReport =
+          'status' in target
+            ? target
+            : {
+                status: 201,
+                body: workOrderRecord(
+                  await createReportedWorkOrder(
+                    transaction,
+                    command.input,
+                    target,
+                    user.sub,
+                    'manual',
+                    now,
+                  ),
+                ),
+              };
         const expiresAt = new Date(Date.now() + 24 * hourMs);
         await transaction
           .insert(workOrderReceipts)
@@ -114,159 +135,176 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
     }
     return response;
   }
+}
 
-  private async report(
-    transaction: DatabaseTransaction,
-    { user, input }: ReportWorkOrderCommand,
-    now: Date,
-  ): Promise<WorkOrderReport> {
-    const { itemId, nodeId, title, description, priority } = input;
-    const [entry] = await transaction
-      .select({
-        node: nodeProjections,
-        item: itemProjections,
-        root: { active: siteRoot.active, siteRef: siteRoot.siteRef },
-        access: clientAccessProjections.snapshot,
-        plan: clientPlanProjections.snapshot,
-        slaHours: slaRules.hours,
-      })
+export async function resolveReportTarget(
+  transaction: DatabaseTransaction,
+  input: ReportWorkOrderDto,
+  accessScope: { user: AuthenticatedUser } | { clientId: string },
+  now: Date,
+  source: WorkOrder['source'] = 'manual',
+) {
+  const { itemId, nodeId, priority } = input;
+  const [entry] = await transaction
+    .select({
+      node: nodeProjections,
+      item: itemProjections,
+      root: { active: siteRoot.active, siteRef: siteRoot.siteRef },
+      access: clientAccessProjections.snapshot,
+      plan: clientPlanProjections.snapshot,
+      slaHours: slaRules.hours,
+    })
+    .from(nodeProjections)
+    .leftJoin(
+      itemProjections,
+      itemId
+        ? and(
+            eq(itemProjections.itemId, itemId),
+            eq(itemProjections.nodeId, nodeProjections.nodeId),
+            eq(itemProjections.clientId, nodeProjections.clientId),
+          )
+        : sql`false`,
+    )
+    .leftJoin(siteRoot, siteRootJoin)
+    .leftJoin(clientAccessProjections, eq(clientAccessProjections.orgId, nodeProjections.clientId))
+    .leftJoin(clientPlanProjections, eq(clientPlanProjections.orgId, nodeProjections.clientId))
+    .leftJoin(slaRules, eq(slaRules.priority, priority))
+    .where(itemId ? eq(itemProjections.itemId, itemId) : eq(nodeProjections.nodeId, nodeId ?? ''));
+  const notFound = itemId
+    ? failure(404, 'ITEM_NOT_FOUND', 'Item not found')
+    : failure(404, 'NODE_NOT_FOUND', 'Location not found');
+  if (!entry?.node.active || entry.item?.archived) return notFound;
+
+  const { item, node, root, access, slaHours } = entry;
+  const user = 'user' in accessScope ? accessScope.user : undefined;
+  const assisted = user && canAssistReporting(user);
+  if (
+    'clientId' in accessScope
+      ? accessScope.clientId !== node.clientId
+      : !assisted && user?.orgId !== node.clientId
+  )
+    return notFound;
+  if (!access) throw clientPlanUnavailable();
+  const member = user && !assisted ? activeClientMember(access, user, now) : undefined;
+  if (!hasClientAccess(access, now) || (user && (assisted ? access.mode !== 'managed' : !member))) {
+    return notFound;
+  }
+
+  const units =
+    member?.role === 'client_user' ? new Set(member.unitIds.map((id) => id.toLowerCase())) : null;
+  const canAccessUnit = (id: string | null | undefined) =>
+    !units || !id || units.has(id.toLowerCase());
+  if (!canAccessUnit(node.unitId) || !canAccessUnit(item?.unitId)) return notFound;
+  const ancestors = node.locationPath.slice(0, -1).map(({ id }) => id);
+  if (ancestors.length) {
+    const parents = await transaction
+      .select({ unitId: nodeProjections.unitId, active: nodeProjections.active })
       .from(nodeProjections)
-      .leftJoin(
-        itemProjections,
-        itemId
-          ? and(
-              eq(itemProjections.itemId, itemId),
-              eq(itemProjections.nodeId, nodeProjections.nodeId),
-              eq(itemProjections.clientId, nodeProjections.clientId),
-            )
-          : sql`false`,
-      )
-      .leftJoin(siteRoot, siteRootJoin)
-      .leftJoin(
-        clientAccessProjections,
-        eq(clientAccessProjections.orgId, nodeProjections.clientId),
-      )
-      .leftJoin(clientPlanProjections, eq(clientPlanProjections.orgId, nodeProjections.clientId))
-      .leftJoin(slaRules, eq(slaRules.priority, priority))
       .where(
-        itemId ? eq(itemProjections.itemId, itemId) : eq(nodeProjections.nodeId, nodeId ?? ''),
+        and(
+          eq(nodeProjections.clientId, node.clientId),
+          inArray(nodeProjections.nodeId, ancestors),
+        ),
       );
-    const notFound = itemId
-      ? failure(404, 'ITEM_NOT_FOUND', 'Item not found')
-      : failure(404, 'NODE_NOT_FOUND', 'Location not found');
-    if (!entry?.node.active || entry.item?.archived) return notFound;
-
-    const { item, node, root, access, slaHours } = entry;
-    const assisted = canAssistReporting(user);
-    if (!assisted && user.orgId !== node.clientId) return notFound;
-    if (!access) throw clientPlanUnavailable();
-    const member = assisted ? undefined : activeClientMember(access, user, now);
-    if (assisted ? access.mode !== 'managed' || !hasClientAccess(access, now) : !member) {
-      return notFound;
-    }
-
-    const units =
-      member?.role === 'client_user' ? new Set(member.unitIds.map((id) => id.toLowerCase())) : null;
-    const canAccessUnit = (id: string | null | undefined) =>
-      !units || !id || units.has(id.toLowerCase());
-    if (!canAccessUnit(node.unitId) || !canAccessUnit(item?.unitId)) return notFound;
-    const ancestors = node.locationPath.slice(0, -1).map(({ id }) => id);
-    if (ancestors.length) {
-      const parents = await transaction
-        .select({ unitId: nodeProjections.unitId, active: nodeProjections.active })
-        .from(nodeProjections)
-        .where(
-          and(
-            eq(nodeProjections.clientId, node.clientId),
-            inArray(nodeProjections.nodeId, ancestors),
-          ),
-        );
-      if (parents.some(({ unitId, active }) => !active || !canAccessUnit(unitId))) return notFound;
-      if (
-        parents.length !== ancestors.length ||
-        (!node.unitId && parents.some(({ unitId }) => unitId))
-      ) {
-        throw propertySnapshotUnavailable();
-      }
-    }
-
-    const plan = currentPaidPlan(access, entry.plan, now);
-    if (!plan) return failure(422, 'CLIENT_PLAN_REQUIRED', 'An active paid plan is required');
-
-    const site = plan.sites.find(({ ref }) => ref === node.siteRef);
-    if (site && !root) throw propertySnapshotUnavailable();
-    if (!site || !root?.active || root.siteRef !== site.ref) {
-      return failure(
-        422,
-        'WORK_ORDER_SITE_INACTIVE',
-        'This location is outside the active paid sites',
-      );
-    }
-    if (item && (!item.itemTypeId || item.siteRef !== site.ref || item.unitId !== node.unitId)) {
+    if (parents.some(({ unitId, active }) => !active || !canAccessUnit(unitId))) return notFound;
+    if (
+      parents.length !== ancestors.length ||
+      (!node.unitId && parents.some(({ unitId }) => unitId))
+    ) {
       throw propertySnapshotUnavailable();
     }
-    if (!node.covered || item?.covered === false || !siteCoversUnit(plan, site, node.unitId)) {
-      return itemId
-        ? failure(422, 'ITEM_NOT_COVERED', 'Item is not covered')
-        : failure(422, 'NODE_NOT_COVERED', 'Location is not covered');
-    }
-    const category = item ? item.category : input.category;
-    if (!category || (input.category !== undefined && input.category !== category)) {
-      return failure(422, 'CATEGORY_INVALID', 'The category does not match the report');
-    }
-    if (!categoryCovered(plan, site, category, item?.itemTypeId ?? null, priority)) {
-      return failure(422, 'CATEGORY_NOT_COVERED', 'This category is outside the plan coverage');
-    }
-    if (slaHours === null) {
-      throw new ServiceUnavailableException({
-        code: 'SLA_RULE_UNAVAILABLE',
-        message: 'The SLA rule for this priority is unavailable',
-      });
-    }
-
-    const readyAt = planOpening(plan, site, now) ?? now;
-    const year = now.getUTCFullYear();
-    await lockWorkOrderSiteUsage(transaction, node.clientId);
-    const [{ lastNumber }] = await transaction
-      .insert(workOrderCounters)
-      .values({ year, lastNumber: 1 })
-      .onConflictDoUpdate({
-        target: workOrderCounters.year,
-        set: { lastNumber: sql`${workOrderCounters.lastNumber} + 1` },
-      })
-      .returning({ lastNumber: workOrderCounters.lastNumber });
-    const [order] = await transaction
-      .insert(workOrders)
-      .values({
-        number: `WO-${year}-${String(lastNumber).padStart(5, '0')}`,
-        clientId: node.clientId,
-        nodeId: node.nodeId,
-        itemId: item?.itemId ?? null,
-        siteRef: site.ref,
-        unitId: node.unitId,
-        locationPath: node.locationPath,
-        category,
-        title,
-        description,
-        priority,
-        reporterId: user.sub,
-        team: plan.mode === 'self' ? 'client' : 'platform',
-        dueAt: new Date(readyAt.getTime() + slaHours * hourMs),
-        source: 'manual',
-        createdAt: now,
-      })
-      .returning();
-
-    await transaction.insert(workOrderStatusHistory).values({
-      workOrderId: order.id,
-      toStatus: order.status,
-      actorId: user.sub,
-      occurredAt: now,
-    });
-    await queueWorkOrderEvents(transaction, order, 'WorkOrderCreated', null, now);
-    await queueWorkOrderSiteUsage(transaction, order.clientId, site.ref, now);
-    await queueWorkOrderDispatch(transaction, order.id, readyAt);
-
-    return { status: 201, body: workOrderRecord(order) };
   }
+
+  const plan = currentPaidPlan(access, entry.plan, now);
+  if (!plan) return failure(422, 'CLIENT_PLAN_REQUIRED', 'An active paid plan is required');
+
+  const site = plan.sites.find(({ ref }) => ref === node.siteRef);
+  if (site && !root) throw propertySnapshotUnavailable();
+  if (!site || !root?.active || root.siteRef !== site.ref) {
+    return failure(
+      422,
+      'WORK_ORDER_SITE_INACTIVE',
+      'This location is outside the active paid sites',
+    );
+  }
+  if (item && (!item.itemTypeId || item.siteRef !== site.ref || item.unitId !== node.unitId)) {
+    throw propertySnapshotUnavailable();
+  }
+  if (!node.covered || item?.covered === false || !siteCoversUnit(plan, site, node.unitId)) {
+    return itemId
+      ? failure(422, 'ITEM_NOT_COVERED', 'Item is not covered')
+      : failure(422, 'NODE_NOT_COVERED', 'Location is not covered');
+  }
+  const category = item ? item.category : input.category;
+  if (!category || (input.category !== undefined && input.category !== category)) {
+    return failure(422, 'CATEGORY_INVALID', 'The category does not match the report');
+  }
+  const coveragePriority = source === 'preventive' ? 'normal' : priority;
+  if (!categoryCovered(plan, site, category, item?.itemTypeId ?? null, coveragePriority)) {
+    return failure(422, 'CATEGORY_NOT_COVERED', 'This category is outside the plan coverage');
+  }
+  if (slaHours === null) {
+    throw new ServiceUnavailableException({
+      code: 'SLA_RULE_UNAVAILABLE',
+      message: 'The SLA rule for this priority is unavailable',
+    });
+  }
+
+  return { node, item, site, plan, category, slaHours };
+}
+
+type ReportTarget = Exclude<Awaited<ReturnType<typeof resolveReportTarget>>, { status: 404 | 422 }>;
+
+export async function createReportedWorkOrder(
+  transaction: DatabaseTransaction,
+  { title, description, priority }: ReportWorkOrderDto,
+  { node, item, site, plan, category, slaHours }: ReportTarget,
+  reporterId: string,
+  source: WorkOrder['source'],
+  now: Date,
+) {
+  const readyAt = planOpening(plan, site, now) ?? now;
+  const year = now.getUTCFullYear();
+  await lockWorkOrderSiteUsage(transaction, node.clientId);
+  const [{ lastNumber }] = await transaction
+    .insert(workOrderCounters)
+    .values({ year, lastNumber: 1 })
+    .onConflictDoUpdate({
+      target: workOrderCounters.year,
+      set: { lastNumber: sql`${workOrderCounters.lastNumber} + 1` },
+    })
+    .returning({ lastNumber: workOrderCounters.lastNumber });
+  const [order] = await transaction
+    .insert(workOrders)
+    .values({
+      number: `WO-${year}-${String(lastNumber).padStart(5, '0')}`,
+      clientId: node.clientId,
+      nodeId: node.nodeId,
+      itemId: item?.itemId ?? null,
+      siteRef: site.ref,
+      unitId: node.unitId,
+      locationPath: node.locationPath,
+      category,
+      title,
+      description,
+      priority,
+      reporterId,
+      team: plan.mode === 'self' ? 'client' : 'platform',
+      dueAt: new Date(readyAt.getTime() + slaHours * hourMs),
+      source,
+      createdAt: now,
+    })
+    .returning();
+
+  await transaction.insert(workOrderStatusHistory).values({
+    workOrderId: order.id,
+    toStatus: order.status,
+    actorId: reporterId,
+    occurredAt: now,
+  });
+  await queueWorkOrderEvents(transaction, order, 'WorkOrderCreated', null, now);
+  await queueWorkOrderSiteUsage(transaction, order.clientId, site.ref, now);
+  await queueWorkOrderDispatch(transaction, order.id, readyAt);
+
+  return order;
 }

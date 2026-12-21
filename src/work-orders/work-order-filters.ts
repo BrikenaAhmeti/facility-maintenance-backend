@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import {
   and,
+  asc,
   desc,
   eq,
   getTableColumns,
@@ -26,7 +27,7 @@ import { workOrders, workOrderStatusHistory } from '../database/work-order-schem
 import { localTime, scheduleTimeZone } from '../scheduling/schedule-calendar';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
 import { workOrderScope } from './work-order-access';
-import type { WorkOrderFiltersDto } from './work-order-dto';
+import type { ListWorkOrdersDto, WorkOrderFiltersDto } from './work-order-dto';
 
 const reportedSite = alias(nodeProjections, 'reported_site');
 const siteRef = sql<string | null>`coalesce(${workOrders.siteRef}, ${reportedSite.siteRef})`;
@@ -64,6 +65,17 @@ export function normalizeWorkOrderFilters(
 }
 
 export type WorkOrderFilters = ReturnType<typeof normalizeWorkOrderFilters>;
+
+export function workOrderSort(
+  orders: ReturnType<typeof readWorkOrders>,
+  sortBy: ListWorkOrdersDto['sortBy'],
+  sortOrder: ListWorkOrdersDto['sortOrder'],
+) {
+  const sort = sortOrder === 'asc' ? asc : desc;
+  return sortBy === 'assignment'
+    ? [sort(sql`${orders.assigneeId} is not null`), desc(orders.createdAt), desc(orders.id)]
+    : [sort(orders[sortBy]), sort(orders.id)];
+}
 
 function localMidnight(date: string, interval = '0 days') {
   return sql<Date>`(${date}::date + ${interval}::interval) at time zone ${scheduleTimeZone}`;

@@ -13,11 +13,15 @@ import {
   Patch,
   Post,
   Query,
+  Req,
+  StreamableFile,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { IsIn, IsOptional } from 'class-validator';
+import type { Request } from 'express';
 import { maxWorkOrderImageBytes } from '../database/work-order-schema';
 import { CurrentUser, Roles, type AuthenticatedUser } from '../shared/auth-decorators';
 import { ChangeWorkOrderCommand } from './change-work-order';
@@ -40,6 +44,7 @@ import {
   WorkOrderPaginationDto,
   WorkOrderReasonDto,
 } from './work-order-dto';
+import { WorkOrderDownloads } from './work-order-downloads';
 import {
   AddWorkOrderAttachmentCommand,
   AddWorkOrderLogCommand,
@@ -57,6 +62,7 @@ import {
   ReadWorkOrderEstimateQuery,
   ReadWorkOrderRatesQuery,
 } from './work-order-estimates';
+import { exportLanguages, type ExportLanguage } from './work-order-export-format';
 import { ListWorkOrderMessagesQuery, PostWorkOrderMessageCommand } from './work-order-messages';
 import { ListWorkOrderOffersQuery } from './work-order-offers';
 import {
@@ -67,12 +73,19 @@ import {
   SuggestTechniciansQuery,
 } from './work-order-queries';
 
+class TicketPdfQuery {
+  @IsOptional()
+  @IsIn(exportLanguages)
+  lang?: ExportLanguage;
+}
+
 @Controller('work-orders')
 @Roles(...workOrderRoles)
 export class WorkOrderController {
   constructor(
     private readonly commands: CommandBus,
     private readonly queries: QueryBus,
+    private readonly downloads: WorkOrderDownloads,
   ) {}
 
   @Post()
@@ -101,6 +114,15 @@ export class WorkOrderController {
   @Header('Cache-Control', 'no-store')
   list(@CurrentUser() user: AuthenticatedUser, @Query() filters: ListWorkOrdersDto) {
     return this.queries.execute(new ListWorkOrdersQuery(user, filters));
+  }
+
+  @Get('export.csv')
+  @Header('Cache-Control', 'no-store')
+  async csv(@CurrentUser() user: AuthenticatedUser, @Query() filters: ListWorkOrdersDto) {
+    return new StreamableFile(await this.downloads.csv(user, filters), {
+      type: 'text/csv; charset=utf-8',
+      disposition: 'attachment; filename="work-orders.csv"',
+    });
   }
 
   @Get('shared')
@@ -141,6 +163,22 @@ export class WorkOrderController {
   @Header('Cache-Control', 'no-store')
   get(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.queries.execute(new GetWorkOrderQuery(user, id));
+  }
+
+  @Get(':id/pdf')
+  @Header('Cache-Control', 'no-store')
+  async pdf(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() { lang }: TicketPdfQuery,
+    @Req() request: Request,
+  ) {
+    const language = lang ?? (request.acceptsLanguages('en', 'sq') === 'sq' ? 'sq' : 'en');
+    const { content, number } = await this.downloads.pdf(user, id, language);
+    return new StreamableFile(content, {
+      type: 'application/pdf',
+      disposition: `attachment; filename="${number.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf"`,
+    });
   }
 
   @Get(':id/estimate')
