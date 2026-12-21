@@ -27,7 +27,14 @@ function inTerm(term: Term, now: Date) {
 }
 
 export function hasClientAccess(access: ClientAccessSnapshotEvent, now: Date) {
-  return access.active && !access.manualHold && !access.billingSuspendedAt && inTerm(access, now);
+  return (
+    access.active &&
+    !access.manualHold &&
+    !access.billingSuspendedAt &&
+    (access.startsAt == null ||
+      (typeof access.startsAt === 'string' && Date.parse(access.startsAt) <= now.getTime())) &&
+    inTerm(access, now)
+  );
 }
 
 export function activeClientMember(

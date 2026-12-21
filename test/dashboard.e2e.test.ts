@@ -22,6 +22,7 @@ import {
   reportingClient,
   reportingMember,
   reportingNode,
+  seedPlatformAccess,
   seedReportingClient,
 } from './reporting-projections';
 
@@ -77,6 +78,7 @@ test(
     const managedId = randomUUID();
     const selfId = randomUUID();
     const managedOwner = randomUUID();
+    const managedResident = randomUUID();
     const selfOwner = randomUUID();
     const firstTech = randomUUID();
     const secondTech = randomUUID();
@@ -91,7 +93,10 @@ test(
     const managed = reportingClient(
       managedId,
       'managed',
-      [reportingMember(managedOwner, 'client_admin')],
+      [
+        reportingMember(managedOwner, 'client_admin'),
+        reportingMember(managedResident, 'client_user'),
+      ],
       managedSite,
     );
     managed.plan.sites[0].city = 'Durrës';
@@ -159,18 +164,25 @@ test(
     });
 
     const sign = (sub: string, role: string, orgId: string | null = null) =>
-      new SignJWT({ roles: [role], orgId })
+      new SignJWT({ roles: [role], orgId, unitIds: [] })
         .setProtectedHeader({ alg: 'RS256' })
         .setSubject(sub)
         .setExpirationTime('10m')
         .sign(privateKey);
+    const platformId = randomUUID();
+    const secondAdminId = randomUUID();
+    await seedPlatformAccess(database, [
+      [platformId, 'platform_admin'],
+      [secondAdminId, 'platform_admin'],
+      [secondTech, 'our_technician'],
+    ]);
     const [platform, secondAdmin, owner, selfOwnerToken, tech, resident] = await Promise.all([
-      sign(managedOwner, 'platform_admin'),
-      sign(randomUUID(), 'platform_admin'),
+      sign(platformId, 'platform_admin'),
+      sign(secondAdminId, 'platform_admin'),
       sign(managedOwner, 'client_admin', managedId),
       sign(selfOwner, 'client_admin', selfId),
       sign(secondTech, 'our_technician'),
-      sign(randomUUID(), 'client_user', managedId),
+      sign(managedResident, 'client_user', managedId),
     ]);
     await Promise.all([app.listen(0, '127.0.0.1'), replica.listen(0, '127.0.0.1')]);
     const api = (await app.getUrl()) + '/api/v1';

@@ -8,6 +8,7 @@ import {
   type IQueryHandler,
 } from '@nestjs/cqrs';
 import { and, count, desc, eq } from 'drizzle-orm';
+import { queueAudit } from '../audit/audit-record';
 import { Database, type DatabaseTransaction } from '../database/database';
 import { clientAccessProjections } from '../database/maintenance-schema';
 import {
@@ -82,8 +83,8 @@ export class ListWorkOrderMessagesQuery extends Query<WorkOrderMessagePage> {
 export class ListWorkOrderMessagesHandler implements IQueryHandler<ListWorkOrderMessagesQuery> {
   constructor(private readonly database: Database) {}
 
-  execute({ user, id, pagination: { page, pageSize } }: ListWorkOrderMessagesQuery) {
-    return this.database.client.transaction(
+  async execute({ user, id, pagination: { page, pageSize } }: ListWorkOrderMessagesQuery) {
+    const { clientId, ...response } = await this.database.client.transaction(
       async (transaction) => {
         const { order } = await requireMessageAccess(transaction, user, id);
         const thread = eq(workOrderMessages.workOrderId, order.id);
@@ -99,12 +100,22 @@ export class ListWorkOrderMessagesHandler implements IQueryHandler<ListWorkOrder
           .limit(pageSize)
           .offset((page - 1) * pageSize);
         return {
+          clientId: order.clientId,
           data: messages.map(workOrderEntryRecord),
           meta: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
         };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
+    await queueAudit(this.database.client, [
+      {
+        actor: user.sub,
+        clientId,
+        action: 'work_order.read_messages',
+        target: { type: 'work_order', id },
+      },
+    ]);
+    return response;
   }
 }
 
@@ -180,6 +191,19 @@ export class PostWorkOrderMessageHandler implements ICommandHandler<PostWorkOrde
           participantIds,
         },
       });
+      await queueAudit(
+        transaction,
+        [
+          {
+            actor: user.sub,
+            clientId: order.clientId,
+            action: 'work_order.post_message',
+            target: { type: 'work_order_message', id: message.id },
+            changedFields: ['text'],
+          },
+        ],
+        message.createdAt,
+      );
       return workOrderEntryRecord(message);
     });
   }

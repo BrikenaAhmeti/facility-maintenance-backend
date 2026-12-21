@@ -7,6 +7,7 @@ import {
   clientTeamProjections,
 } from '../database/maintenance-schema';
 import { workOrders, type WorkOrder } from '../database/work-order-schema';
+import { requireCurrentMembership } from '../projections/current-membership';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
 import { canScheduleClient, schedulerRoles } from '../scheduling/schedule-team';
 
@@ -90,6 +91,7 @@ export async function requireWorkOrder(
   lock = false,
   allowSupervising = false,
 ) {
+  await requireCurrentMembership(transaction, user, lock);
   const query = transaction
     .select()
     .from(workOrders)

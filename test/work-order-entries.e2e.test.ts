@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { SignJWT } from 'jose';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
@@ -10,14 +10,16 @@ import { Database } from '../src/database/database';
 import {
   maxWorkOrderImageBytes,
   workOrderAttachments,
-  workOrderLogs,
-  workOrderParts,
+  workOrderEvents,
   workOrders,
 } from '../src/database/work-order-schema';
 import { createApp } from '../src/main';
+import { MaintenanceProjections } from '../src/projections/maintenance-projections';
 import type { WorkOrderAttachmentRecord } from '../src/work-orders/work-order-entries';
+import { WorkOrderEvents } from '../src/work-orders/work-order-events';
 import { WorkOrderStorage } from '../src/work-orders/work-order-storage';
-import { migrateTestDatabase } from './database-migrations';
+import { isolateTestDatabase, migrateTestDatabase } from './database-migrations';
+import { reportingClient, reportingMember, seedPlatformAccess } from './reporting-projections';
 
 async function startStorageFixture() {
   const objects = new Map<string, { data: Buffer; contentType: string }>();
@@ -42,6 +44,15 @@ async function startStorageFixture() {
         return;
       }
       case 'GET': {
+        const signedAt = url.searchParams
+          .get('X-Amz-Date')
+          ?.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z');
+        const expiry =
+          Date.parse(signedAt ?? '') + Number(url.searchParams.get('X-Amz-Expires')) * 1000;
+        if (Date.now() >= expiry) {
+          response.writeHead(403).end('Request has expired');
+          return;
+        }
         const object = objects.get(url.pathname);
         if (object) {
           response.writeHead(200, { 'content-type': object.contentType }).end(object.data);
@@ -68,7 +79,7 @@ async function startStorageFixture() {
 }
 
 test(
-  'adds work order entries and provides private image downloads',
+  'adds work order entries and expires private image downloads',
   {
     skip: process.env.E2E_USE_SERVICES !== 'true',
     timeout: 30_000,
@@ -78,13 +89,24 @@ test(
     const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     process.env.JWT_PUBLIC_KEY = publicKey.export({ format: 'pem', type: 'spki' });
     process.env.CORS_ORIGIN = 'http://localhost:5173';
-    const app = await createApp({ logger: false });
+    const closeDatabase = await isolateTestDatabase();
+    const closeStorage = async () => {
+      if (fixture) await new Promise<void>((resolve) => fixture.close(() => resolve()));
+    };
+    const app = await createApp({ logger: false }).catch(async (error: unknown) => {
+      await Promise.all([closeStorage(), closeDatabase()]);
+      throw error;
+    });
+    context.mock.method(app.get(WorkOrderEvents), 'onApplicationBootstrap', () => undefined);
     const database = app.get(Database).client;
     const storage = app.get(WorkOrderStorage);
     const id = randomUUID();
     const clientId = randomUUID();
     const technicianId = randomUUID();
     const reporterId = randomUUID();
+    const outsiderId = randomUUID();
+    const outsideOrgId = randomUUID();
+    const actors = [technicianId, reporterId, outsiderId];
     let migrated = false;
     context.after(async () => {
       try {
@@ -94,20 +116,34 @@ test(
             .where(eq(workOrderAttachments.workOrderId, id))
             .returning();
           for (const attachment of attachments) await storage.remove(attachment.objectKey);
-          await database.delete(workOrderLogs).where(eq(workOrderLogs.workOrderId, id));
-          await database.delete(workOrderParts).where(eq(workOrderParts.workOrderId, id));
-          await database.delete(workOrders).where(eq(workOrders.id, id));
         }
       } finally {
         try {
           await app.close();
         } finally {
-          if (fixture) await new Promise<void>((resolve) => fixture.close(() => resolve()));
+          await Promise.all([closeStorage(), closeDatabase()]);
         }
       }
     });
     await migrateTestDatabase(database);
     migrated = true;
+    await seedPlatformAccess(database, [[technicianId, 'our_technician']]);
+    const projections = app.get(MaintenanceProjections);
+    const profile = reportingClient(
+      clientId,
+      'managed',
+      [reportingMember(reporterId, 'client_user')],
+      randomUUID(),
+    );
+    await projections.saveClientAccess(profile.access);
+    await projections.saveClientAccess(
+      reportingClient(
+        outsideOrgId,
+        'managed',
+        [reportingMember(outsiderId, 'client_admin')],
+        randomUUID(),
+      ).access,
+    );
     await database.insert(workOrders).values({
       id,
       number: `WO-${id}`,
@@ -126,14 +162,14 @@ test(
     });
 
     const token = (userId: string, role: string, orgId: string | null) =>
-      new SignJWT({ roles: [role], orgId })
+      new SignJWT({ roles: [role], orgId, unitIds: [] })
         .setProtectedHeader({ alg: 'RS256' })
         .setSubject(userId)
         .setExpirationTime('5m')
         .sign(privateKey);
     const technician = await token(technicianId, 'our_technician', null);
     const reporter = await token(reporterId, 'client_user', clientId);
-    const outside = await token(randomUUID(), 'client_admin', randomUUID());
+    const outside = await token(outsiderId, 'client_admin', outsideOrgId);
     await app.listen(0, '127.0.0.1');
     const base = `${await app.getUrl()}/api/v1/work-orders/${id}`;
     const request = async (
@@ -200,6 +236,20 @@ test(
     const unsigned = await fetch(download);
     assert.equal(unsigned.status, 403);
     await unsigned.body?.cancel();
+
+    let expiredUrl: string;
+    context.mock.timers.enable({ apis: ['Date'], now: Date.now() - 320_000 });
+    try {
+      const detail = (await request(reporter, '', 200)) as {
+        attachments: WorkOrderAttachmentRecord[];
+      };
+      expiredUrl = detail.attachments[0].downloadUrl;
+    } finally {
+      context.mock.timers.reset();
+    }
+    const expired = await fetch(expiredUrl);
+    assert.ok([400, 403].includes(expired.status), `Expired download returned ${expired.status}`);
+    assert.match(await expired.text(), /expired/i);
 
     await database
       .update(workOrders)
@@ -268,5 +318,25 @@ test(
     );
     assert.notEqual(detail.attachments[0].downloadUrl, report.downloadUrl);
     await request(outside, '', 404);
+
+    const audits = await database
+      .select({ data: workOrderEvents.data })
+      .from(workOrderEvents)
+      .where(
+        and(
+          eq(workOrderEvents.type, 'AuditRecorded'),
+          inArray(sql<string>`${workOrderEvents.data}->>'actor'`, actors),
+        ),
+      );
+    const changes = audits.flatMap(({ data }) =>
+      'outcome' in data && data.outcome === 'succeeded' ? [data.action] : [],
+    );
+    assert.equal(changes.filter((action) => action === 'work_order.add_attachment').length, 2);
+    assert.ok(changes.includes('work_order.add_log'));
+    assert.ok(changes.includes('work_order.add_part'));
+    assert.doesNotMatch(
+      JSON.stringify(audits),
+      /Inspected outlet|12\.39|X-Amz-Signature|objectKey/,
+    );
   },
 );

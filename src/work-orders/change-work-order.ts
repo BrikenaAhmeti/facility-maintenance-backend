@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Command, CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
 import { eq, sql } from 'drizzle-orm';
+import { queueAudit } from '../audit/audit-record';
 import { DashboardCache } from '../dashboard/dashboard-cache';
 import { Database, type DatabaseTransaction } from '../database/database';
 import {
@@ -14,12 +15,13 @@ import {
   type WorkOrder,
   type WorkOrderRecord,
 } from '../database/work-order-schema';
-import type { AuthenticatedUser } from '../shared/auth-decorators';
+import { requireCurrentMembership } from '../projections/current-membership';
 import {
   dispatchEligibility,
   queueWorkOrderDispatch,
   stopUrgentOfferCheck,
 } from '../scheduling/work-order-dispatch';
+import type { AuthenticatedUser } from '../shared/auth-decorators';
 import {
   assignmentTeam,
   canReviewWorkOrder,
@@ -114,6 +116,7 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
 
   async execute({ user, id, change }: ChangeWorkOrderCommand) {
     const { order, changed } = await this.database.client.transaction(async (transaction) => {
+      if (change.type === 'claimed') await requireCurrentMembership(transaction, user, true);
       const order =
         change.type === 'claimed'
           ? await lockWorkOrderOffer(transaction, user, id)
@@ -169,6 +172,21 @@ export class ChangeWorkOrderHandler implements ICommandHandler<ChangeWorkOrderCo
         etaMinMinutes: details.etaMinMinutes,
         etaMaxMinutes: details.etaMaxMinutes,
       });
+      await queueAudit(
+        transaction,
+        [
+          {
+            actor: user.sub,
+            clientId: saved.clientId,
+            action: `work_order.${change.type}`,
+            target: { type: 'work_order', id: saved.id },
+            changedFields: Object.entries({ ...fields, ...details, reason })
+              .filter(([, value]) => value !== undefined)
+              .map(([key]) => key),
+          },
+        ],
+        now,
+      );
       if (change.type === 'confirmed' || change.type === 'cancelled') {
         await settleWorkOrderVisit(transaction, saved, now);
       }

@@ -5,6 +5,7 @@ import {
   clientAccessProjections,
   clientPlanProjections,
   nodeProjections,
+  platformAccessProjections,
 } from '../src/database/maintenance-schema';
 import type { MaintenanceProjections } from '../src/projections/maintenance-projections';
 import type { LocationSegment } from '../src/projections/projection-events';
@@ -14,6 +15,18 @@ import type {
   ClientPlanSnapshotEvent,
   NodeSnapshotEvent,
 } from '../src/projections/snapshot-events';
+
+type PlatformRole = (typeof platformAccessProjections.$inferSelect)['role'];
+
+export function seedPlatformAccess(
+  database: Database['client'],
+  members: ReadonlyArray<readonly [userId: string, role: PlatformRole]>,
+) {
+  return database
+    .insert(platformAccessProjections)
+    .values(members.map(([userId, role]) => ({ userId, role, active: true, revision: 1 })))
+    .onConflictDoNothing();
+}
 
 export function reportingMember(
   userId: string,

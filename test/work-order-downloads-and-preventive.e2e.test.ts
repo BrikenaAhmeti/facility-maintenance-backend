@@ -86,11 +86,24 @@ test(
   'exports an active bilingual ticket and every page of the scoped CSV',
   { skip: !useServices, timeout: 30_000 },
   async (context) => {
-    const { database, api, token } = await fixture(context);
+    const { app, database, api, token } = await fixture(context);
     const clientId = randomUUID();
     const ownerId = randomUUID();
     const otherClientId = randomUUID();
     const otherOwnerId = randomUUID();
+    const projections = app.get(MaintenanceProjections);
+    await projections.saveClientAccess(
+      reportingClient(clientId, 'managed', [reportingMember(ownerId, 'client_admin')], randomUUID())
+        .access,
+    );
+    await projections.saveClientAccess(
+      reportingClient(
+        otherClientId,
+        'managed',
+        [reportingMember(otherOwnerId, 'client_admin')],
+        randomUUID(),
+      ).access,
+    );
     const root = { id: randomUUID(), name: 'Ndërtesa çlodhëse', type: 'building' as const };
     const room = { id: randomUUID(), name: 'East workshop', type: 'room' as const };
     const locationPath = [root, room];
@@ -240,9 +253,19 @@ test(
       .select()
       .from(workOrderEvents)
       .where(eq(workOrderEvents.type, 'AuditRecorded'));
-    assert.equal(audit.length, 3);
-    for (const { data } of audit) {
+    assert.equal(audit.length, 4);
+    const dataRows = audit.map(({ data }) => {
       assert.ok('correlationId' in data);
+      return data;
+    });
+    const rejected = dataRows.find(({ outcome }) => outcome === 'denied');
+    assert.partialDeepStrictEqual(rejected, {
+      actor: otherOwnerId,
+      clientId: otherClientId,
+      action: 'work_order.pdf_download',
+      outcome: 'denied',
+    });
+    for (const data of dataRows.filter(({ outcome }) => outcome !== 'denied')) {
       assert.equal(data.actor, ownerId);
       assert.equal(data.clientId, clientId);
       assert.equal(data.correlationId, 'download-test');

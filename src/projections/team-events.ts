@@ -15,8 +15,8 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-const clientRoles = ['client_admin', 'client_user', 'client_technician'] as const;
-const platformRoles = ['platform_admin', 'dispatcher', 'our_technician'] as const;
+export const clientRoles = ['client_admin', 'client_user', 'client_technician'] as const;
+export const platformRoles = ['platform_admin', 'dispatcher', 'our_technician'] as const;
 
 class TeamMember {
   @IsUUID()

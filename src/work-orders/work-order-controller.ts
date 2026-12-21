@@ -22,6 +22,7 @@ import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { IsIn, IsOptional } from 'class-validator';
 import type { Request } from 'express';
+import { Audited } from '../audit/audit-http';
 import { maxWorkOrderImageBytes } from '../database/work-order-schema';
 import { CurrentUser, Roles, type AuthenticatedUser } from '../shared/auth-decorators';
 import { ChangeWorkOrderCommand } from './change-work-order';
@@ -89,6 +90,7 @@ export class WorkOrderController {
   ) {}
 
   @Post()
+  @Audited('work_order.report', 'work_order')
   @Header('Cache-Control', 'no-store')
   async report(
     @CurrentUser() user: AuthenticatedUser,
@@ -111,12 +113,14 @@ export class WorkOrderController {
   }
 
   @Get()
+  @Audited('work_order.list', 'work_order', true)
   @Header('Cache-Control', 'no-store')
   list(@CurrentUser() user: AuthenticatedUser, @Query() filters: ListWorkOrdersDto) {
     return this.queries.execute(new ListWorkOrdersQuery(user, filters));
   }
 
   @Get('export.csv')
+  @Audited('work_order.csv_download', 'work_order_export')
   @Header('Cache-Control', 'no-store')
   async csv(@CurrentUser() user: AuthenticatedUser, @Query() filters: ListWorkOrdersDto) {
     return new StreamableFile(await this.downloads.csv(user, filters), {
@@ -126,6 +130,7 @@ export class WorkOrderController {
   }
 
   @Get('shared')
+  @Audited('work_order.list_shared', 'work_order', true)
   @Roles(...workOrderMemberRoles)
   @Header('Cache-Control', 'no-store')
   listShared(@CurrentUser() user: AuthenticatedUser) {
@@ -133,6 +138,7 @@ export class WorkOrderController {
   }
 
   @Get('dispatch-notices')
+  @Audited('work_order.read_dispatch_notices', 'work_order', true)
   @Roles('dispatcher', 'our_technician', 'client_admin', 'client_technician')
   @Header('Cache-Control', 'no-store')
   dispatchNotices(@CurrentUser() user: AuthenticatedUser) {
@@ -140,6 +146,7 @@ export class WorkOrderController {
   }
 
   @Get('offers')
+  @Audited('work_order.read_offers', 'work_order', true)
   @Roles(...workOrderTechnicianRoles)
   @Header('Cache-Control', 'no-store')
   offers(@CurrentUser() user: AuthenticatedUser) {
@@ -147,6 +154,7 @@ export class WorkOrderController {
   }
 
   @Get('rates')
+  @Audited('work_order.read_rates', 'work_order_rates', true)
   @Roles('platform_admin')
   @Header('Cache-Control', 'no-store')
   rates() {
@@ -154,18 +162,21 @@ export class WorkOrderController {
   }
 
   @Patch('rates')
+  @Audited('work_order.update_rates', 'work_order_rates')
   @Roles('platform_admin')
-  editRates(@Body() input: EditWorkOrderRatesDto) {
-    return this.commands.execute(new EditWorkOrderRatesCommand(input));
+  editRates(@CurrentUser() user: AuthenticatedUser, @Body() input: EditWorkOrderRatesDto) {
+    return this.commands.execute(new EditWorkOrderRatesCommand(user, input));
   }
 
   @Get(':id')
+  @Audited('work_order.read', 'work_order', true)
   @Header('Cache-Control', 'no-store')
   get(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.queries.execute(new GetWorkOrderQuery(user, id));
   }
 
   @Get(':id/pdf')
+  @Audited('work_order.pdf_download', 'work_order')
   @Header('Cache-Control', 'no-store')
   async pdf(
     @CurrentUser() user: AuthenticatedUser,
@@ -182,12 +193,14 @@ export class WorkOrderController {
   }
 
   @Get(':id/estimate')
+  @Audited('work_order.read_estimate', 'work_order')
   @Header('Cache-Control', 'no-store')
   estimate(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.queries.execute(new ReadWorkOrderEstimateQuery(user, id));
   }
 
   @Post(':id/estimate')
+  @Audited('work_order.propose_estimate', 'work_order')
   @Roles('platform_admin', 'dispatcher', 'our_technician')
   @Header('Cache-Control', 'no-store')
   proposeEstimate(
@@ -201,6 +214,7 @@ export class WorkOrderController {
   }
 
   @Post(':id/estimate/decision')
+  @Audited('work_order.decide_estimate', 'work_order')
   @Roles('client_admin')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
@@ -215,6 +229,7 @@ export class WorkOrderController {
   }
 
   @Get(':id/messages')
+  @Audited('work_order.read_messages', 'work_order')
   @Header('Cache-Control', 'no-store')
   messages(
     @CurrentUser() user: AuthenticatedUser,
@@ -225,6 +240,7 @@ export class WorkOrderController {
   }
 
   @Post(':id/messages')
+  @Audited('work_order.post_message', 'work_order_message')
   @Header('Cache-Control', 'no-store')
   postMessage(
     @CurrentUser() user: AuthenticatedUser,
@@ -235,6 +251,7 @@ export class WorkOrderController {
   }
 
   @Patch(':id/assignment')
+  @Audited('work_order.assigned', 'work_order')
   @Roles(...workOrderAssignmentRoles)
   assign(
     @CurrentUser() user: AuthenticatedUser,
@@ -247,6 +264,7 @@ export class WorkOrderController {
   }
 
   @Get(':id/suggested-technicians')
+  @Audited('work_order.suggest_technicians', 'work_order', true)
   @Roles(...workOrderAssignmentRoles)
   @Header('Cache-Control', 'no-store')
   suggestTechnicians(
@@ -257,6 +275,7 @@ export class WorkOrderController {
   }
 
   @Post(':id/acknowledge')
+  @Audited('work_order.acknowledged', 'work_order')
   @Roles(...workOrderTechnicianRoles)
   @HttpCode(HttpStatus.OK)
   acknowledge(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
@@ -264,6 +283,7 @@ export class WorkOrderController {
   }
 
   @Post(':id/claim')
+  @Audited('work_order.claimed', 'work_order')
   @Roles(...workOrderTechnicianRoles)
   @HttpCode(HttpStatus.OK)
   claim(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
@@ -271,6 +291,7 @@ export class WorkOrderController {
   }
 
   @Patch(':id/status')
+  @Audited('work_order.status_changed', 'work_order')
   @Roles(...workOrderTechnicianRoles)
   updateStatus(
     @CurrentUser() user: AuthenticatedUser,
@@ -283,12 +304,14 @@ export class WorkOrderController {
   }
 
   @Post(':id/confirm')
+  @Audited('work_order.confirmed', 'work_order')
   @HttpCode(HttpStatus.OK)
   confirm(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.commands.execute(new ChangeWorkOrderCommand(user, id, { type: 'confirmed' }));
   }
 
   @Post(':id/reopen')
+  @Audited('work_order.reopened', 'work_order')
   @HttpCode(HttpStatus.OK)
   reopen(
     @CurrentUser() user: AuthenticatedUser,
@@ -301,6 +324,7 @@ export class WorkOrderController {
   }
 
   @Post(':id/cancel')
+  @Audited('work_order.cancelled', 'work_order')
   @HttpCode(HttpStatus.OK)
   cancel(
     @CurrentUser() user: AuthenticatedUser,
@@ -313,6 +337,7 @@ export class WorkOrderController {
   }
 
   @Post(':id/logs')
+  @Audited('work_order.add_log', 'work_order_log')
   @Roles(...workOrderTechnicianRoles)
   logTime(
     @CurrentUser() user: AuthenticatedUser,
@@ -323,6 +348,7 @@ export class WorkOrderController {
   }
 
   @Post(':id/parts')
+  @Audited('work_order.add_part', 'work_order_part')
   @Roles(...workOrderTechnicianRoles)
   addPart(
     @CurrentUser() user: AuthenticatedUser,
@@ -333,6 +359,7 @@ export class WorkOrderController {
   }
 
   @Post(':id/attachments')
+  @Audited('work_order.add_attachment', 'work_order_attachment')
   @Header('Cache-Control', 'no-store')
   @UseInterceptors(
     FileInterceptor('file', {

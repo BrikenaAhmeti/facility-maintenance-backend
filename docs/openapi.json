@@ -1,0 +1,1954 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "HealthController.getHealth",
+        "parameters": [],
+        "responses": {
+          "200": { "description": "" },
+          "503": {
+            "description": "PostgreSQL or Redis health check failed.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/HttpError" } }
+            }
+          }
+        },
+        "tags": ["Health"]
+      }
+    },
+    "/api/v1/schedules": {
+      "get": {
+        "operationId": "ScheduleController.read",
+        "parameters": [
+          { "name": "weekStart", "required": false, "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["Schedule"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["dispatcher", "client_admin", "client_technician"]
+      }
+    },
+    "/api/v1/schedules/shifts": {
+      "post": {
+        "operationId": "ScheduleController.create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/ShiftDto" } }
+          }
+        },
+        "responses": {
+          "204": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["Schedule"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["dispatcher", "client_admin", "client_technician"]
+      }
+    },
+    "/api/v1/schedules/shifts/{id}": {
+      "put": {
+        "operationId": "ScheduleController.update",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/ShiftDto" } }
+          }
+        },
+        "responses": {
+          "204": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["Schedule"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["dispatcher", "client_admin", "client_technician"]
+      },
+      "delete": {
+        "operationId": "ScheduleController.remove",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "204": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["Schedule"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["dispatcher", "client_admin", "client_technician"]
+      }
+    },
+    "/api/v1/schedules/absences/{technicianId}/{date}": {
+      "put": {
+        "operationId": "ScheduleController.markAbsent",
+        "parameters": [
+          {
+            "name": "technicianId",
+            "required": true,
+            "in": "path",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          { "name": "date", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "204": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["Schedule"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["dispatcher", "client_admin", "client_technician"]
+      },
+      "delete": {
+        "operationId": "ScheduleController.clearAbsence",
+        "parameters": [
+          {
+            "name": "technicianId",
+            "required": true,
+            "in": "path",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          { "name": "date", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "204": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["Schedule"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["dispatcher", "client_admin", "client_technician"]
+      }
+    },
+    "/api/v1/schedules/shifts/{id}/substitutions/{date}": {
+      "put": {
+        "operationId": "ScheduleController.replace",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          { "name": "date", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/SubstituteDto" } }
+          }
+        },
+        "responses": {
+          "204": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["Schedule"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["dispatcher", "client_admin", "client_technician"]
+      },
+      "delete": {
+        "operationId": "ScheduleController.clearReplacement",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          { "name": "date", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "204": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["Schedule"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["dispatcher", "client_admin", "client_technician"]
+      }
+    },
+    "/api/v1/schedules/settings": {
+      "patch": {
+        "operationId": "ScheduleController.settings",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/ScheduleSettingsDto" } }
+          }
+        },
+        "responses": {
+          "204": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["Schedule"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["dispatcher", "client_admin", "client_technician"]
+      }
+    },
+    "/api/v1/schedules/preventive": {
+      "get": {
+        "operationId": "PreventiveController.list",
+        "parameters": [
+          {
+            "name": "clientId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["Preventive"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["platform_admin", "dispatcher", "client_admin", "client_technician"]
+      },
+      "post": {
+        "operationId": "PreventiveController.create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/CreatePreventiveDto" } }
+          }
+        },
+        "responses": {
+          "201": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["Preventive"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["platform_admin", "dispatcher", "client_admin", "client_technician"]
+      }
+    },
+    "/api/v1/schedules/preventive/{id}": {
+      "patch": {
+        "operationId": "PreventiveController.edit",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/EditPreventiveDto" } }
+          }
+        },
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["Preventive"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["platform_admin", "dispatcher", "client_admin", "client_technician"]
+      }
+    },
+    "/api/v1/work-orders": {
+      "post": {
+        "operationId": "WorkOrderController.report",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 255 },
+            "description": "Reuse the same key for a retry. The first result is retained for 24 hours per reporter and organization.",
+            "example": "9b13311b-5def-4135-bd17-1c3e09ab6335"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  { "$ref": "#/components/schemas/ReportWorkOrderDto" },
+                  {
+                    "oneOf": [
+                      { "required": ["itemId"], "not": { "required": ["nodeId"] } },
+                      { "required": ["nodeId", "category"], "not": { "required": ["itemId"] } }
+                    ]
+                  }
+                ]
+              },
+              "examples": {
+                "item": {
+                  "value": {
+                    "itemId": "507f191e810c19729de860e3",
+                    "title": "Stairwell light is out",
+                    "description": "The light stopped working this morning."
+                  }
+                },
+                "place": {
+                  "value": {
+                    "nodeId": "507f191e810c19729de860e2",
+                    "category": "electrical",
+                    "title": "Stairwell light is out",
+                    "description": "The light stopped working this morning."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Work order created or its original response replayed." },
+          "400": {
+            "description": "Invalid input or missing Idempotency-Key.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HttpError" },
+                "example": {
+                  "statusCode": 400,
+                  "code": "IDEMPOTENCY_KEY_REQUIRED",
+                  "error": "Bad Request",
+                  "message": "Idempotency-Key must contain 1 to 255 characters",
+                  "details": null,
+                  "path": "/api/v1/work-orders",
+                  "timestamp": "2026-11-29T10:30:00.000Z",
+                  "correlationId": "maintenance-api-example"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or stale access token.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HttpError" },
+                "example": {
+                  "statusCode": 401,
+                  "code": "MEMBERSHIP_STALE",
+                  "error": "Unauthorized",
+                  "message": "Request a new access token for the current membership",
+                  "details": null,
+                  "path": "/api/v1/work-orders",
+                  "timestamp": "2026-11-29T10:30:00.000Z",
+                  "correlationId": "maintenance-api-example"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Inactive membership or insufficient permission.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HttpError" },
+                "example": {
+                  "statusCode": 403,
+                  "code": "MEMBERSHIP_REQUIRED",
+                  "error": "Forbidden",
+                  "message": "Active maintenance membership is required",
+                  "details": null,
+                  "path": "/api/v1/work-orders",
+                  "timestamp": "2026-11-29T10:30:00.000Z",
+                  "correlationId": "maintenance-api-example"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The item or location is unavailable in the current scope.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/HttpError" } }
+            }
+          },
+          "422": {
+            "description": "The item, location, or category cannot be reported under the current plan.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HttpError" },
+                "example": {
+                  "statusCode": 422,
+                  "code": "ITEM_NOT_COVERED",
+                  "error": "Unprocessable Entity",
+                  "message": "Item is not covered",
+                  "details": null,
+                  "path": "/api/v1/work-orders",
+                  "timestamp": "2026-11-29T10:30:00.000Z",
+                  "correlationId": "maintenance-api-example"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A required projection or SLA rule is unavailable.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/HttpError" } }
+            }
+          }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": [
+          "platform_admin",
+          "dispatcher",
+          "our_technician",
+          "client_admin",
+          "client_technician",
+          "client_user"
+        ],
+        "description": "Report a covered item or a place and category in the current scope."
+      },
+      "get": {
+        "operationId": "WorkOrderController.list",
+        "parameters": [
+          {
+            "name": "page",
+            "required": true,
+            "in": "query",
+            "schema": { "minimum": 1, "maximum": 2147483647, "default": 1, "type": "object" }
+          },
+          {
+            "name": "pageSize",
+            "required": true,
+            "in": "query",
+            "schema": { "minimum": 1, "maximum": 100, "default": 20, "type": "object" }
+          },
+          {
+            "name": "sortBy",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "default": "createdAt",
+              "type": "string",
+              "enum": [
+                "createdAt",
+                "dueAt",
+                "number",
+                "priority",
+                "status",
+                "title",
+                "assignment",
+                "elapsedMinutes"
+              ]
+            }
+          },
+          {
+            "name": "sortOrder",
+            "required": true,
+            "in": "query",
+            "schema": { "default": "desc", "type": "string", "enum": ["asc", "desc"] }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "reported",
+                "assigned",
+                "en_route",
+                "in_progress",
+                "waiting_parts",
+                "done",
+                "confirmed",
+                "reopened",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "priority",
+            "required": false,
+            "in": "query",
+            "schema": { "type": "string", "enum": ["low", "normal", "high", "urgent"] }
+          },
+          {
+            "name": "category",
+            "required": false,
+            "in": "query",
+            "schema": { "minLength": 1, "maxLength": 128, "type": "string" }
+          },
+          {
+            "name": "assigneeId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "assigneeIds",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minItems": 1,
+              "maxItems": 50,
+              "type": "array",
+              "items": { "type": "string", "format": "uuid" }
+            }
+          },
+          {
+            "name": "reporterId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "clientId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "siteRef",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "city",
+            "required": false,
+            "in": "query",
+            "schema": { "minLength": 1, "maxLength": 128, "type": "string" }
+          },
+          {
+            "name": "mode",
+            "required": false,
+            "in": "query",
+            "schema": { "type": "string", "enum": ["managed", "self", "all"] }
+          },
+          {
+            "name": "nodeId",
+            "required": false,
+            "in": "query",
+            "schema": { "minLength": 1, "maxLength": 128, "type": "string" }
+          },
+          {
+            "name": "day",
+            "required": false,
+            "in": "query",
+            "schema": { "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}$", "type": "string" }
+          },
+          {
+            "name": "month",
+            "required": false,
+            "in": "query",
+            "schema": { "pattern": "^(?!0000)\\d{4}-(?:0[1-9]|1[0-2])$", "type": "string" }
+          },
+          {
+            "name": "year",
+            "required": false,
+            "in": "query",
+            "schema": { "pattern": "^(?!0000)\\d{4}$", "type": "string" }
+          },
+          { "name": "from", "required": false, "in": "query", "schema": { "type": "string" } },
+          { "name": "to", "required": false, "in": "query", "schema": { "type": "string" } },
+          {
+            "name": "minElapsedMinutes",
+            "required": false,
+            "in": "query",
+            "schema": { "minimum": 0, "maximum": 2147483647, "type": "number" }
+          },
+          {
+            "name": "maxElapsedMinutes",
+            "required": false,
+            "in": "query",
+            "schema": { "minimum": 0, "maximum": 2147483647, "type": "number" }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": { "maxLength": 254, "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": [
+          "platform_admin",
+          "dispatcher",
+          "our_technician",
+          "client_admin",
+          "client_technician",
+          "client_user"
+        ]
+      }
+    },
+    "/api/v1/work-orders/export.csv": {
+      "get": {
+        "operationId": "WorkOrderController.csv",
+        "parameters": [
+          {
+            "name": "page",
+            "required": true,
+            "in": "query",
+            "schema": { "minimum": 1, "maximum": 2147483647, "default": 1, "type": "object" }
+          },
+          {
+            "name": "pageSize",
+            "required": true,
+            "in": "query",
+            "schema": { "minimum": 1, "maximum": 100, "default": 20, "type": "object" }
+          },
+          {
+            "name": "sortBy",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "default": "createdAt",
+              "type": "string",
+              "enum": [
+                "createdAt",
+                "dueAt",
+                "number",
+                "priority",
+                "status",
+                "title",
+                "assignment",
+                "elapsedMinutes"
+              ]
+            }
+          },
+          {
+            "name": "sortOrder",
+            "required": true,
+            "in": "query",
+            "schema": { "default": "desc", "type": "string", "enum": ["asc", "desc"] }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "reported",
+                "assigned",
+                "en_route",
+                "in_progress",
+                "waiting_parts",
+                "done",
+                "confirmed",
+                "reopened",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "priority",
+            "required": false,
+            "in": "query",
+            "schema": { "type": "string", "enum": ["low", "normal", "high", "urgent"] }
+          },
+          {
+            "name": "category",
+            "required": false,
+            "in": "query",
+            "schema": { "minLength": 1, "maxLength": 128, "type": "string" }
+          },
+          {
+            "name": "assigneeId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "assigneeIds",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minItems": 1,
+              "maxItems": 50,
+              "type": "array",
+              "items": { "type": "string", "format": "uuid" }
+            }
+          },
+          {
+            "name": "reporterId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "clientId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "siteRef",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "city",
+            "required": false,
+            "in": "query",
+            "schema": { "minLength": 1, "maxLength": 128, "type": "string" }
+          },
+          {
+            "name": "mode",
+            "required": false,
+            "in": "query",
+            "schema": { "type": "string", "enum": ["managed", "self", "all"] }
+          },
+          {
+            "name": "nodeId",
+            "required": false,
+            "in": "query",
+            "schema": { "minLength": 1, "maxLength": 128, "type": "string" }
+          },
+          {
+            "name": "day",
+            "required": false,
+            "in": "query",
+            "schema": { "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}$", "type": "string" }
+          },
+          {
+            "name": "month",
+            "required": false,
+            "in": "query",
+            "schema": { "pattern": "^(?!0000)\\d{4}-(?:0[1-9]|1[0-2])$", "type": "string" }
+          },
+          {
+            "name": "year",
+            "required": false,
+            "in": "query",
+            "schema": { "pattern": "^(?!0000)\\d{4}$", "type": "string" }
+          },
+          { "name": "from", "required": false, "in": "query", "schema": { "type": "string" } },
+          { "name": "to", "required": false, "in": "query", "schema": { "type": "string" } },
+          {
+            "name": "minElapsedMinutes",
+            "required": false,
+            "in": "query",
+            "schema": { "minimum": 0, "maximum": 2147483647, "type": "number" }
+          },
+          {
+            "name": "maxElapsedMinutes",
+            "required": false,
+            "in": "query",
+            "schema": { "minimum": 0, "maximum": 2147483647, "type": "number" }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": { "maxLength": 254, "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV of all matching tickets in the current scope.",
+            "content": { "text/csv": { "schema": { "type": "string" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": [
+          "platform_admin",
+          "dispatcher",
+          "our_technician",
+          "client_admin",
+          "client_technician",
+          "client_user"
+        ]
+      }
+    },
+    "/api/v1/work-orders/shared": {
+      "get": {
+        "operationId": "WorkOrderController.listShared",
+        "parameters": [],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["client_admin", "client_technician", "client_user"]
+      }
+    },
+    "/api/v1/work-orders/dispatch-notices": {
+      "get": {
+        "operationId": "WorkOrderController.dispatchNotices",
+        "parameters": [],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["dispatcher", "our_technician", "client_admin", "client_technician"]
+      }
+    },
+    "/api/v1/work-orders/offers": {
+      "get": {
+        "operationId": "WorkOrderController.offers",
+        "parameters": [],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["our_technician", "client_technician"]
+      }
+    },
+    "/api/v1/work-orders/rates": {
+      "get": {
+        "operationId": "WorkOrderController.rates",
+        "parameters": [],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["platform_admin"]
+      },
+      "patch": {
+        "operationId": "WorkOrderController.editRates",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EditWorkOrderRatesDto" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["platform_admin"]
+      }
+    },
+    "/api/v1/work-orders/{id}": {
+      "get": {
+        "operationId": "WorkOrderController.get",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": [
+          "platform_admin",
+          "dispatcher",
+          "our_technician",
+          "client_admin",
+          "client_technician",
+          "client_user"
+        ]
+      }
+    },
+    "/api/v1/work-orders/{id}/pdf": {
+      "get": {
+        "operationId": "WorkOrderController.pdf",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } },
+          {
+            "name": "lang",
+            "required": false,
+            "in": "query",
+            "schema": { "type": "string", "enum": ["en", "sq"] }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized ticket download in English or Albanian.",
+            "content": { "application/pdf": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": [
+          "platform_admin",
+          "dispatcher",
+          "our_technician",
+          "client_admin",
+          "client_technician",
+          "client_user"
+        ]
+      }
+    },
+    "/api/v1/work-orders/{id}/estimate": {
+      "get": {
+        "operationId": "WorkOrderController.estimate",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": [
+          "platform_admin",
+          "dispatcher",
+          "our_technician",
+          "client_admin",
+          "client_technician",
+          "client_user"
+        ]
+      },
+      "post": {
+        "operationId": "WorkOrderController.proposeEstimate",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ProposeWorkOrderEstimateDto" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["platform_admin", "dispatcher", "our_technician"]
+      }
+    },
+    "/api/v1/work-orders/{id}/estimate/decision": {
+      "post": {
+        "operationId": "WorkOrderController.decideEstimate",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/DecideWorkOrderEstimateDto" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["client_admin"]
+      }
+    },
+    "/api/v1/work-orders/{id}/messages": {
+      "get": {
+        "operationId": "WorkOrderController.messages",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } },
+          {
+            "name": "page",
+            "required": true,
+            "in": "query",
+            "schema": { "minimum": 1, "maximum": 2147483647, "default": 1, "type": "object" }
+          },
+          {
+            "name": "pageSize",
+            "required": true,
+            "in": "query",
+            "schema": { "minimum": 1, "maximum": 100, "default": 20, "type": "object" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": [
+          "platform_admin",
+          "dispatcher",
+          "our_technician",
+          "client_admin",
+          "client_technician",
+          "client_user"
+        ]
+      },
+      "post": {
+        "operationId": "WorkOrderController.postMessage",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/PostWorkOrderMessageDto" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": [
+          "platform_admin",
+          "dispatcher",
+          "our_technician",
+          "client_admin",
+          "client_technician",
+          "client_user"
+        ]
+      }
+    },
+    "/api/v1/work-orders/{id}/assignment": {
+      "patch": {
+        "operationId": "WorkOrderController.assign",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/AssignWorkOrderDto" } }
+          }
+        },
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["dispatcher", "client_admin", "client_technician"]
+      }
+    },
+    "/api/v1/work-orders/{id}/suggested-technicians": {
+      "get": {
+        "operationId": "WorkOrderController.suggestTechnicians",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["dispatcher", "client_admin", "client_technician"]
+      }
+    },
+    "/api/v1/work-orders/{id}/acknowledge": {
+      "post": {
+        "operationId": "WorkOrderController.acknowledge",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["our_technician", "client_technician"]
+      }
+    },
+    "/api/v1/work-orders/{id}/claim": {
+      "post": {
+        "operationId": "WorkOrderController.claim",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": {
+            "description": "The offer was already claimed or is no longer available.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HttpError" },
+                "example": {
+                  "statusCode": 409,
+                  "code": "WORK_ORDER_OFFER_UNAVAILABLE",
+                  "error": "Conflict",
+                  "message": "This work order is no longer available to claim",
+                  "details": null,
+                  "path": "/api/v1/work-orders/5ee04377-d318-4671-9ecb-053393f4f78f/claim",
+                  "timestamp": "2026-11-29T10:30:00.000Z",
+                  "correlationId": "maintenance-api-example"
+                }
+              }
+            }
+          }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["our_technician", "client_technician"]
+      }
+    },
+    "/api/v1/work-orders/{id}/status": {
+      "patch": {
+        "operationId": "WorkOrderController.updateStatus",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateWorkOrderStatusDto" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": {
+            "description": "The requested transition is unavailable from the current status.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HttpError" },
+                "example": {
+                  "statusCode": 409,
+                  "code": "WORK_ORDER_INVALID_TRANSITION",
+                  "error": "Conflict",
+                  "message": "A work order cannot go from assigned to done",
+                  "details": null,
+                  "path": "/api/v1/work-orders/5ee04377-d318-4671-9ecb-053393f4f78f/status",
+                  "timestamp": "2026-11-29T10:30:00.000Z",
+                  "correlationId": "maintenance-api-example"
+                }
+              }
+            }
+          }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["our_technician", "client_technician"]
+      }
+    },
+    "/api/v1/work-orders/{id}/confirm": {
+      "post": {
+        "operationId": "WorkOrderController.confirm",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": [
+          "platform_admin",
+          "dispatcher",
+          "our_technician",
+          "client_admin",
+          "client_technician",
+          "client_user"
+        ]
+      }
+    },
+    "/api/v1/work-orders/{id}/reopen": {
+      "post": {
+        "operationId": "WorkOrderController.reopen",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/WorkOrderReasonDto" } }
+          }
+        },
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": [
+          "platform_admin",
+          "dispatcher",
+          "our_technician",
+          "client_admin",
+          "client_technician",
+          "client_user"
+        ]
+      }
+    },
+    "/api/v1/work-orders/{id}/cancel": {
+      "post": {
+        "operationId": "WorkOrderController.cancel",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/WorkOrderReasonDto" } }
+          }
+        },
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": [
+          "platform_admin",
+          "dispatcher",
+          "our_technician",
+          "client_admin",
+          "client_technician",
+          "client_user"
+        ]
+      }
+    },
+    "/api/v1/work-orders/{id}/logs": {
+      "post": {
+        "operationId": "WorkOrderController.logTime",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/AddWorkOrderLogDto" } }
+          }
+        },
+        "responses": {
+          "201": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["our_technician", "client_technician"]
+      }
+    },
+    "/api/v1/work-orders/{id}/parts": {
+      "post": {
+        "operationId": "WorkOrderController.addPart",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/AddWorkOrderPartDto" } }
+          }
+        },
+        "responses": {
+          "201": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["our_technician", "client_technician"]
+      }
+    },
+    "/api/v1/work-orders/{id}/attachments": {
+      "post": {
+        "operationId": "WorkOrderController.attachImage",
+        "parameters": [
+          { "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["file", "kind"],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "JPEG, PNG, GIF, WebP, AVIF, or HEIC/HEIF, up to 5 MiB."
+                  },
+                  "kind": { "type": "string", "enum": ["before", "after", "report"] }
+                }
+              },
+              "encoding": {
+                "file": {
+                  "contentType": "image/jpeg, image/png, image/gif, image/webp, image/avif, image/heic, image/heif"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Photo attached. The private download URL expires after five minutes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string", "format": "uuid" },
+                    "workOrderId": { "type": "string", "format": "uuid" },
+                    "authorId": { "type": "string", "format": "uuid" },
+                    "kind": { "type": "string", "enum": ["before", "after", "report"] },
+                    "contentType": { "type": "string" },
+                    "size": { "type": "integer" },
+                    "createdAt": { "type": "string", "format": "date-time" },
+                    "downloadUrl": { "type": "string", "format": "uri" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "413": {
+            "description": "The image exceeds the upload limit.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/HttpError" } }
+            }
+          },
+          "415": {
+            "description": "The file contents are not a supported image.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/HttpError" } }
+            }
+          },
+          "503": {
+            "description": "The image storage is unavailable.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/HttpError" } }
+            }
+          }
+        },
+        "tags": ["WorkOrder"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": [
+          "platform_admin",
+          "dispatcher",
+          "our_technician",
+          "client_admin",
+          "client_technician",
+          "client_user"
+        ],
+        "description": "The reporter and owning client admin can add report photos. The assigned technician can add before and after photos."
+      }
+    },
+    "/api/v1/dashboard/summary": {
+      "get": {
+        "operationId": "DashboardController.summary",
+        "parameters": [
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "reported",
+                "assigned",
+                "en_route",
+                "in_progress",
+                "waiting_parts",
+                "done",
+                "confirmed",
+                "reopened",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "priority",
+            "required": false,
+            "in": "query",
+            "schema": { "type": "string", "enum": ["low", "normal", "high", "urgent"] }
+          },
+          {
+            "name": "category",
+            "required": false,
+            "in": "query",
+            "schema": { "minLength": 1, "maxLength": 128, "type": "string" }
+          },
+          {
+            "name": "assigneeId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "assigneeIds",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minItems": 1,
+              "maxItems": 50,
+              "type": "array",
+              "items": { "type": "string", "format": "uuid" }
+            }
+          },
+          {
+            "name": "reporterId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "clientId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "siteRef",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "city",
+            "required": false,
+            "in": "query",
+            "schema": { "minLength": 1, "maxLength": 128, "type": "string" }
+          },
+          {
+            "name": "mode",
+            "required": false,
+            "in": "query",
+            "schema": { "type": "string", "enum": ["managed", "self", "all"] }
+          },
+          {
+            "name": "nodeId",
+            "required": false,
+            "in": "query",
+            "schema": { "minLength": 1, "maxLength": 128, "type": "string" }
+          },
+          {
+            "name": "day",
+            "required": false,
+            "in": "query",
+            "schema": { "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}$", "type": "string" }
+          },
+          {
+            "name": "month",
+            "required": false,
+            "in": "query",
+            "schema": { "pattern": "^(?!0000)\\d{4}-(?:0[1-9]|1[0-2])$", "type": "string" }
+          },
+          {
+            "name": "year",
+            "required": false,
+            "in": "query",
+            "schema": { "pattern": "^(?!0000)\\d{4}$", "type": "string" }
+          },
+          { "name": "from", "required": false, "in": "query", "schema": { "type": "string" } },
+          { "name": "to", "required": false, "in": "query", "schema": { "type": "string" } },
+          {
+            "name": "minElapsedMinutes",
+            "required": false,
+            "in": "query",
+            "schema": { "minimum": 0, "maximum": 2147483647, "type": "number" }
+          },
+          {
+            "name": "maxElapsedMinutes",
+            "required": false,
+            "in": "query",
+            "schema": { "minimum": 0, "maximum": 2147483647, "type": "number" }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": { "maxLength": 254, "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["Dashboard"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["platform_admin", "client_admin"]
+      }
+    },
+    "/api/v1/dashboard/technicians": {
+      "get": {
+        "operationId": "DashboardController.technicians",
+        "parameters": [
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "reported",
+                "assigned",
+                "en_route",
+                "in_progress",
+                "waiting_parts",
+                "done",
+                "confirmed",
+                "reopened",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "priority",
+            "required": false,
+            "in": "query",
+            "schema": { "type": "string", "enum": ["low", "normal", "high", "urgent"] }
+          },
+          {
+            "name": "category",
+            "required": false,
+            "in": "query",
+            "schema": { "minLength": 1, "maxLength": 128, "type": "string" }
+          },
+          {
+            "name": "assigneeId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "assigneeIds",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minItems": 1,
+              "maxItems": 50,
+              "type": "array",
+              "items": { "type": "string", "format": "uuid" }
+            }
+          },
+          {
+            "name": "reporterId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "clientId",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "siteRef",
+            "required": false,
+            "in": "query",
+            "schema": { "format": "uuid", "type": "string" }
+          },
+          {
+            "name": "city",
+            "required": false,
+            "in": "query",
+            "schema": { "minLength": 1, "maxLength": 128, "type": "string" }
+          },
+          {
+            "name": "mode",
+            "required": false,
+            "in": "query",
+            "schema": { "type": "string", "enum": ["managed", "self", "all"] }
+          },
+          {
+            "name": "nodeId",
+            "required": false,
+            "in": "query",
+            "schema": { "minLength": 1, "maxLength": 128, "type": "string" }
+          },
+          {
+            "name": "day",
+            "required": false,
+            "in": "query",
+            "schema": { "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}$", "type": "string" }
+          },
+          {
+            "name": "month",
+            "required": false,
+            "in": "query",
+            "schema": { "pattern": "^(?!0000)\\d{4}-(?:0[1-9]|1[0-2])$", "type": "string" }
+          },
+          {
+            "name": "year",
+            "required": false,
+            "in": "query",
+            "schema": { "pattern": "^(?!0000)\\d{4}$", "type": "string" }
+          },
+          { "name": "from", "required": false, "in": "query", "schema": { "type": "string" } },
+          { "name": "to", "required": false, "in": "query", "schema": { "type": "string" } },
+          {
+            "name": "minElapsedMinutes",
+            "required": false,
+            "in": "query",
+            "schema": { "minimum": 0, "maximum": 2147483647, "type": "number" }
+          },
+          {
+            "name": "maxElapsedMinutes",
+            "required": false,
+            "in": "query",
+            "schema": { "minimum": 0, "maximum": 2147483647, "type": "number" }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": { "maxLength": 254, "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        },
+        "tags": ["Dashboard"],
+        "security": [{ "accessToken": [] }],
+        "x-roles": ["platform_admin", "client_admin"]
+      }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "MetricsController.getMetrics",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Prometheus metrics.",
+            "content": { "text/plain": { "schema": { "type": "string" } } }
+          }
+        },
+        "tags": ["Metrics"]
+      }
+    }
+  },
+  "info": {
+    "title": "Facility Maintenance API",
+    "description": "Use the RS256 bearer access token returned by Identity login for web or mobile. Protected routes verify active membership from the current Identity projection. Ticket scope also depends on the caller’s role and organization.",
+    "version": "1.0.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": { "accessToken": { "scheme": "bearer", "bearerFormat": "JWT" } },
+    "schemas": {
+      "ShiftDto": {
+        "type": "object",
+        "properties": {
+          "cityCode": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:[-_][a-z0-9]+)*$"
+          },
+          "weekday": { "type": "number", "minimum": 1, "maximum": 7 },
+          "startMinute": { "type": "number", "minimum": 0, "maximum": 1439 },
+          "endMinute": { "type": "number", "minimum": 1, "maximum": 1440 },
+          "technicianId": { "type": "string", "format": "uuid" }
+        },
+        "required": ["cityCode", "weekday", "startMinute", "endMinute", "technicianId"]
+      },
+      "SubstituteDto": {
+        "type": "object",
+        "properties": { "technicianId": { "type": "string", "format": "uuid" } },
+        "required": ["technicianId"]
+      },
+      "ScheduleSettingsDto": {
+        "type": "object",
+        "properties": { "notifyAllQualified": { "type": "boolean" } },
+        "required": ["notifyAllQualified"]
+      },
+      "CreatePreventiveDto": {
+        "type": "object",
+        "properties": {
+          "intervalDays": { "type": "number", "minimum": 1, "maximum": 3650 },
+          "nextRunAt": { "type": "string" },
+          "itemId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "nodeId": { "type": "string" },
+          "category": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+          "description": { "type": "string", "minLength": 1, "maxLength": 5000 },
+          "priority": {
+            "type": "string",
+            "default": "normal",
+            "enum": ["low", "normal", "high", "urgent"]
+          }
+        },
+        "required": ["intervalDays", "nextRunAt", "title", "description", "priority"]
+      },
+      "ReportWorkOrderDto": {
+        "type": "object",
+        "properties": {
+          "itemId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "nodeId": { "type": "string" },
+          "category": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+          "description": { "type": "string", "minLength": 1, "maxLength": 5000 },
+          "priority": {
+            "default": "normal",
+            "enum": ["low", "normal", "high", "urgent"],
+            "type": "string"
+          }
+        },
+        "required": ["title", "description", "priority"]
+      },
+      "EditPreventiveDto": {
+        "type": "object",
+        "properties": {
+          "report": { "$ref": "#/components/schemas/ReportWorkOrderDto" },
+          "intervalDays": { "type": "number", "minimum": 1, "maximum": 3650 },
+          "nextRunAt": { "type": "string" },
+          "paused": { "type": "boolean" }
+        }
+      },
+      "EditWorkOrderRatesDto": {
+        "type": "object",
+        "properties": {
+          "hourlyRateCents": { "type": "number", "minimum": 0, "maximum": 2147483647 },
+          "extraVisitCents": { "type": "number", "minimum": 0, "maximum": 2147483647 }
+        }
+      },
+      "EstimatedPartDto": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+          "quantity": { "type": "number", "minimum": 1, "maximum": 2147483647 },
+          "unitPriceCents": { "type": "number", "minimum": 0, "maximum": 999999999999 }
+        },
+        "required": ["name", "quantity", "unitPriceCents"]
+      },
+      "ProposeWorkOrderEstimateDto": {
+        "type": "object",
+        "properties": {
+          "minutes": { "type": "number", "minimum": 0, "maximum": 2147483647 },
+          "parts": {
+            "default": [],
+            "maxItems": 100,
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/EstimatedPartDto" }
+          }
+        },
+        "required": ["minutes", "parts"]
+      },
+      "DecideWorkOrderEstimateDto": {
+        "type": "object",
+        "properties": {
+          "decision": { "type": "string", "enum": ["approve", "reject"] },
+          "revision": { "type": "number", "minimum": 1, "maximum": 2147483647 },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 1000 }
+        },
+        "required": ["decision", "revision"]
+      },
+      "PostWorkOrderMessageDto": {
+        "type": "object",
+        "properties": {
+          "clientMessageId": { "type": "string", "format": "uuid" },
+          "text": { "type": "string", "minLength": 1, "maxLength": 2000 }
+        },
+        "required": ["clientMessageId", "text"]
+      },
+      "AssignWorkOrderDto": {
+        "type": "object",
+        "properties": { "assigneeId": { "type": "string", "format": "uuid" } },
+        "required": ["assigneeId"]
+      },
+      "UpdateWorkOrderStatusDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["en_route", "in_progress", "waiting_parts", "done"]
+          },
+          "etaMinMinutes": { "type": "number", "minimum": 0, "maximum": 2147483647 },
+          "etaMaxMinutes": { "type": "number", "minimum": 0, "maximum": 2147483647 },
+          "note": { "type": "string", "minLength": 1, "maxLength": 1000 },
+          "workSummary": { "type": "string", "minLength": 1, "maxLength": 5000 }
+        },
+        "required": ["status"]
+      },
+      "WorkOrderReasonDto": {
+        "type": "object",
+        "properties": { "reason": { "type": "string", "minLength": 1, "maxLength": 1000 } },
+        "required": ["reason"]
+      },
+      "AddWorkOrderLogDto": {
+        "type": "object",
+        "properties": {
+          "minutes": { "type": "number", "minimum": 1, "maximum": 2147483647 },
+          "note": { "type": "string", "minLength": 1, "maxLength": 5000 }
+        },
+        "required": ["minutes", "note"]
+      },
+      "AddWorkOrderPartDto": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+          "quantity": { "type": "number", "minimum": 1, "maximum": 2147483647 },
+          "unitPrice": { "type": "number" }
+        },
+        "required": ["name", "quantity", "unitPrice"]
+      },
+      "AddWorkOrderAttachmentDto": {
+        "type": "object",
+        "properties": { "kind": { "type": "string", "enum": ["before", "after", "report"] } },
+        "required": ["kind"]
+      },
+      "HttpError": {
+        "type": "object",
+        "required": [
+          "statusCode",
+          "error",
+          "message",
+          "details",
+          "path",
+          "timestamp",
+          "correlationId"
+        ],
+        "properties": {
+          "statusCode": { "type": "integer" },
+          "code": { "type": "string" },
+          "error": { "type": "string" },
+          "message": { "type": "string" },
+          "details": {
+            "nullable": true,
+            "description": "Additional error information or validation messages."
+          },
+          "path": { "type": "string" },
+          "timestamp": { "type": "string", "format": "date-time" },
+          "correlationId": { "type": "string" }
+        }
+      }
+    },
+    "responses": {
+      "InvalidInput": {
+        "description": "Invalid input or unknown field.",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/HttpError" } }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing, invalid, or stale access token.",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/HttpError" } }
+        }
+      },
+      "Forbidden": {
+        "description": "Inactive membership or insufficient permission.",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/HttpError" } }
+        }
+      },
+      "NotFound": {
+        "description": "Resource unavailable in the current scope.",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/HttpError" } }
+        }
+      }
+    }
+  }
+}

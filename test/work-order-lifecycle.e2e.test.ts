@@ -1,4 +1,4 @@
-import { inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { SignJWT } from 'jose';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -12,6 +12,7 @@ import { Database } from '../src/database/database';
 import {
   clientModeProjections,
   itemProjections,
+  platformAccessProjections,
   technicianProjections,
 } from '../src/database/maintenance-schema';
 import { shifts } from '../src/database/schedule-schema';
@@ -24,6 +25,7 @@ import {
 } from '../src/database/work-order-schema';
 import { createApp } from '../src/main';
 import { MaintenanceProjections } from '../src/projections/maintenance-projections';
+import { clientRoles, platformRoles } from '../src/projections/team-events';
 import { localTime } from '../src/scheduling/schedule-calendar';
 import { decodeEvent, eventExchange, isRecord, type EventEnvelope } from '../src/shared/event';
 import { RabbitMqClient } from '../src/shared/rabbitmq-client';
@@ -34,10 +36,12 @@ import {
   reportingClient,
   reportingMember,
   reportingNode,
+  seedPlatformAccess,
   seedReportingClient,
 } from './reporting-projections';
 
 type Actor = { id: string; orgId: string | null; token: string };
+type Role = (typeof platformRoles | typeof clientRoles)[number];
 const protectionEventType = 'WorkOrderProtectionChanged';
 
 test(
@@ -67,6 +71,7 @@ test(
     const orderIds: string[] = [];
     const receiptKeys: string[] = [];
     const technicianIds: string[] = [];
+    const staffIds: string[] = [];
     let migrated = false;
     context.after(async () => {
       try {
@@ -90,6 +95,27 @@ test(
           await database
             .delete(technicianProjections)
             .where(inArray(technicianProjections.userId, technicianIds));
+        if (staffIds.length) {
+          await database
+            .delete(platformAccessProjections)
+            .where(inArray(platformAccessProjections.userId, staffIds));
+          await database
+            .delete(workOrderEvents)
+            .where(
+              and(
+                eq(workOrderEvents.type, 'AuditRecorded'),
+                inArray(sql<string>`${workOrderEvents.data}->>'actor'`, staffIds),
+              ),
+            );
+        }
+        await database
+          .delete(workOrderEvents)
+          .where(
+            and(
+              eq(workOrderEvents.type, 'AuditRecorded'),
+              inArray(sql<string>`${workOrderEvents.data}->>'clientId'`, [managed, self]),
+            ),
+          );
         await database
           .delete(itemProjections)
           .where(inArray(itemProjections.itemId, [managedItem, selfItem]));
@@ -103,8 +129,13 @@ test(
       }
     });
 
-    async function sign(role: string, orgId: string | null = null): Promise<Actor> {
+    async function sign(role: Role, orgId: string | null = null): Promise<Actor> {
       const id = randomUUID();
+      const staffRole = platformRoles.find((candidate) => candidate === role);
+      if (staffRole) {
+        staffIds.push(id);
+        await seedPlatformAccess(database, [[id, staffRole]]);
+      }
       const token = await new SignJWT({ orgId, unitIds: [], roles: [role] })
         .setProtectedHeader({ alg: 'RS256' })
         .setSubject(id)
@@ -163,7 +194,15 @@ test(
     );
     await seedReportingClient(
       projections,
-      reportingClient(self, 'self', [reportingMember(selfAdmin.id, 'client_admin')], selfSite),
+      reportingClient(
+        self,
+        'self',
+        [
+          reportingMember(selfAdmin.id, 'client_admin'),
+          reportingMember(clientTech.id, 'client_technician'),
+        ],
+        selfSite,
+      ),
       [reportingNode(self, selfSite, location(selfNode))],
     );
     const inactiveId = randomUUID();
@@ -391,6 +430,7 @@ test(
     ]);
     assert.ok(acknowledged.acknowledgedAt);
     assert.deepEqual(retry, acknowledged);
+    const beforeInvalidTransition = await request(firstTech, path);
     assert.partialDeepStrictEqual(
       await request(firstTech, `${path}/status`, 'PATCH', 409, {
         status: 'done',
@@ -398,6 +438,7 @@ test(
       }),
       { code: 'WORK_ORDER_INVALID_TRANSITION' },
     );
+    assert.deepEqual(await request(firstTech, path), beforeInvalidTransition);
     async function moveThrough(actor: Actor, ...statuses: string[]) {
       for (const status of statuses) {
         assert.partialDeepStrictEqual(

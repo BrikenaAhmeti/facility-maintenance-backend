@@ -248,6 +248,22 @@ for `http://127.0.0.1:9000`. For deployments with an existing bucket, set `S3_EN
 `S3_PUBLIC_ENDPOINT` if browsers reach the storage server at a different URL. `S3_REGION`
 defaults to `us-east-1`. The keys need read, write and delete access to the `work-orders/` prefix.
 
+## API and audit
+
+Run `npm run docs:openapi` locally to regenerate [docs/openapi.json](docs/openapi.json) from the
+Nest controllers. The generator uses an ephemeral key and does not start a listener or connect
+to services.
+
+Maintenance checks active Identity membership before serving protected requests. After applying
+the database migrations, run Identity's `npm run events:replay` with the Maintenance consumer
+running to populate staff and client access. Revocations take effect when Maintenance applies the
+updated snapshot.
+
+Maintenance publishes `AuditRecorded` v1 through the work order outbox. Audit records contain
+the actor, client, target, outcome and changed field names. Private text and signed photo URLs
+stay out of audit records. Set `DEMO_SERVED_BY=true` in demos to return the pod hostname in
+`X-Served-By`. It defaults to `false`.
+
 ## GitHub Actions
 
 **Local Kubernetes Deploy** runs on pushes to `main` and can be started manually with a GHCR tag.

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
+import { hostname } from 'node:os';
 import { test } from 'node:test';
 import { Database } from '../src/database/database';
 import { createApp } from '../src/main';
@@ -11,6 +12,7 @@ test('serves public health and metrics outside the global API prefix', async (co
   const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   process.env.JWT_PUBLIC_KEY = publicKey.export({ type: 'spki', format: 'pem' });
   process.env.CORS_ORIGIN = 'http://localhost:5173';
+  process.env.DEMO_SERVED_BY = 'false';
   if (!useServices) {
     process.env.REDIS_URL = 'redis://127.0.0.1:6379';
     process.env.RABBITMQ_URL = 'amqp://guest:guest@127.0.0.1:5672';
@@ -53,6 +55,7 @@ test('serves public health and metrics outside the global API prefix', async (co
   assert.equal(response.headers.get('x-correlation-id'), 'health-check');
   assert.equal(response.headers.get('access-control-allow-origin'), process.env.CORS_ORIGIN);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('x-served-by'), null);
 
   const prefixedResponse = await fetch(`${url}/api/v1/health`);
   assert.equal(prefixedResponse.status, 404);
@@ -95,4 +98,16 @@ test('serves public health and metrics outside the global API prefix', async (co
   const prefixedMetrics = await fetch(`${url}/api/v1/metrics`);
   assert.equal(prefixedMetrics.status, 404);
   await prefixedMetrics.body?.cancel();
+
+  process.env.DEMO_SERVED_BY = 'true';
+  const demo = await createApp({ logger: false });
+  context.after(() => demo.close());
+  await demo.listen(0, '127.0.0.1');
+  const demoMetrics = await fetch(`${await demo.getUrl()}/metrics`, {
+    headers: { origin: process.env.CORS_ORIGIN },
+  });
+  assert.equal(demoMetrics.status, 200);
+  assert.equal(demoMetrics.headers.get('x-served-by'), hostname());
+  assert.match(demoMetrics.headers.get('access-control-expose-headers') ?? '', /X-Served-By/i);
+  await demoMetrics.body?.cancel();
 });

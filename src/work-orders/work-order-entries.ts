@@ -9,6 +9,7 @@ import {
 import { Command, CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
 import { eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
+import { queueAudit } from '../audit/audit-record';
 import { Database, type DatabaseTransaction } from '../database/database';
 import {
   maxWorkOrderImageBytes,
@@ -73,6 +74,19 @@ export class AddWorkOrderLogHandler implements ICommandHandler<AddWorkOrderLogCo
           managedCharge: Boolean(visit),
         })
         .returning();
+      await queueAudit(
+        transaction,
+        [
+          {
+            actor: user.sub,
+            clientId: order.clientId,
+            action: 'work_order.add_log',
+            target: { type: 'work_order_log', id: log.id },
+            changedFields: ['minutes', 'note'],
+          },
+        ],
+        log.createdAt,
+      );
       return workOrderLogRecord(log);
     });
   }
@@ -112,6 +126,19 @@ export class AddWorkOrderPartHandler implements ICommandHandler<AddWorkOrderPart
           managedCharge: Boolean(visit),
         })
         .returning();
+      await queueAudit(
+        transaction,
+        [
+          {
+            actor: user.sub,
+            clientId: order.clientId,
+            action: 'work_order.add_part',
+            target: { type: 'work_order_part', id: part.id },
+            changedFields: ['name', 'quantity', 'unitPrice'],
+          },
+        ],
+        part.createdAt,
+      );
       return workOrderPartRecord(part);
     });
   }
@@ -131,9 +158,10 @@ async function requireAttachmentAccess(
     if (!canReviewWorkOrder(user, order)) {
       throw new ForbiddenException('Only the reporter or client admin can add a report image');
     }
-    return;
+    return order;
   }
   requireAssignedTechnician(user, order);
+  return order;
 }
 
 export class AddWorkOrderAttachmentCommand extends Command<WorkOrderAttachmentRecord> {
@@ -175,7 +203,7 @@ export class AddWorkOrderAttachmentHandler implements ICommandHandler<AddWorkOrd
     try {
       await this.storage.upload(objectKey, body, contentType);
       const attachment = await this.database.client.transaction(async (transaction) => {
-        await requireAttachmentAccess(transaction, user, id, kind, true);
+        const order = await requireAttachmentAccess(transaction, user, id, kind, true);
         const [saved] = await transaction
           .insert(workOrderAttachments)
           .values({
@@ -188,6 +216,19 @@ export class AddWorkOrderAttachmentHandler implements ICommandHandler<AddWorkOrd
             size: body.length,
           })
           .returning();
+        await queueAudit(
+          transaction,
+          [
+            {
+              actor: user.sub,
+              clientId: order.clientId,
+              action: 'work_order.add_attachment',
+              target: { type: 'work_order_attachment', id: saved.id },
+              changedFields: ['kind', 'contentType', 'size'],
+            },
+          ],
+          saved.createdAt,
+        );
         return saved;
       });
       return workOrderAttachmentRecord(attachment, downloadUrl);

@@ -23,9 +23,12 @@ import {
   type IQueryHandler,
 } from '@nestjs/cqrs';
 import { and, eq, sql } from 'drizzle-orm';
+import { Audited } from '../audit/audit-http';
+import { queueAudit } from '../audit/audit-record';
 import { Database, type DatabaseTransaction } from '../database/database';
 import { clientAccessProjections } from '../database/maintenance-schema';
 import { preventiveSchedules, type PreventiveSchedule } from '../database/preventive-schema';
+import { requireCurrentMembership } from '../projections/current-membership';
 import { CurrentUser, Roles, type AuthenticatedUser } from '../shared/auth-decorators';
 import { canAssistReporting } from '../work-orders/work-order-access';
 import { activeClientMember } from '../work-orders/work-order-coverage';
@@ -100,6 +103,7 @@ export class SavePreventiveHandler implements ICommandHandler<SavePreventiveComm
 
   execute({ user, change }: SavePreventiveCommand) {
     return this.database.client.transaction(async (transaction) => {
+      await requireCurrentMembership(transaction, user, true);
       const now = new Date();
       const scope = await scheduleScope(transaction, user, now);
       if (!('id' in change)) {
@@ -117,6 +121,19 @@ export class SavePreventiveHandler implements ICommandHandler<SavePreventiveComm
             nextRunAt: new Date(nextRunAt),
           })
           .returning();
+        await queueAudit(
+          transaction,
+          [
+            {
+              actor: user.sub,
+              clientId: saved.clientId,
+              action: 'schedule.create_preventive',
+              target: { type: 'preventive_schedule', id: saved.id },
+              changedFields: ['report', 'intervalDays', 'nextRunAt'],
+            },
+          ],
+          now,
+        );
         return saved;
       }
 
@@ -150,6 +167,21 @@ export class SavePreventiveHandler implements ICommandHandler<SavePreventiveComm
         })
         .where(row)
         .returning();
+      await queueAudit(
+        transaction,
+        [
+          {
+            actor: user.sub,
+            clientId: current.clientId,
+            action: 'schedule.update_preventive',
+            target: { type: 'preventive_schedule', id: current.id },
+            changedFields: Object.entries(change.input)
+              .filter(([, value]) => value !== undefined)
+              .map(([key]) => key),
+          },
+        ],
+        now,
+      );
       return saved;
     });
   }
@@ -164,17 +196,20 @@ export class PreventiveController {
   ) {}
 
   @Get()
+  @Audited('schedule.list_preventive', 'preventive_schedule', true)
   @Header('Cache-Control', 'no-store')
   list(@CurrentUser() user: AuthenticatedUser, @Query() { clientId }: PreventiveFiltersDto) {
     return this.queries.execute(new ListPreventiveQuery(user, clientId));
   }
 
   @Post()
+  @Audited('schedule.create_preventive', 'preventive_schedule')
   create(@CurrentUser() user: AuthenticatedUser, @Body() input: CreatePreventiveDto) {
     return this.commands.execute(new SavePreventiveCommand(user, { input }));
   }
 
   @Patch(':id')
+  @Audited('schedule.update_preventive', 'preventive_schedule')
   edit(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,

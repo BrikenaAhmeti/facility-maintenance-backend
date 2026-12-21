@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { SignJWT } from 'jose';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
@@ -10,9 +10,7 @@ import {
   workOrderAttachments,
   workOrderEvents,
   workOrderLogs,
-  workOrderReceipts,
   workOrders,
-  workOrderStatusHistory,
   type WorkOrderRecord,
 } from '../src/database/work-order-schema';
 import { createApp } from '../src/main';
@@ -23,13 +21,8 @@ import { RabbitMqClient } from '../src/shared/rabbitmq-client';
 import { RedisClient } from '../src/shared/redis-client';
 import { WorkOrderEvents } from '../src/work-orders/work-order-events';
 import { WorkOrderStorage } from '../src/work-orders/work-order-storage';
-import { migrateTestDatabase } from './database-migrations';
-import {
-  clearReportingClients,
-  reportingClient,
-  reportingMember,
-  reportingNode,
-} from './reporting-projections';
+import { isolateTestDatabase, migrateTestDatabase } from './database-migrations';
+import { reportingClient, reportingMember, reportingNode } from './reporting-projections';
 
 class TestMaintenanceConsumer extends MaintenanceConsumer {
   handle(event: EventEnvelope) {
@@ -49,7 +42,11 @@ test(
     process.env.JWT_PUBLIC_KEY = publicKey.export({ format: 'pem', type: 'spki' });
     process.env.CORS_ORIGIN = 'http://localhost:5173';
     process.env.RABBITMQ_URL ??= 'amqp://guest:guest@127.0.0.1:5672';
-    const app = await createApp({ logger: false });
+    const closeDatabase = await isolateTestDatabase();
+    const app = await createApp({ logger: false }).catch(async (error: unknown) => {
+      await closeDatabase();
+      throw error;
+    });
     const db = app.get(Database).client;
     const redis = app.get(RedisClient);
     context.mock.method(app.get(WorkOrderEvents), 'onApplicationBootstrap', () => undefined);
@@ -62,37 +59,19 @@ test(
     const clientId = randomUUID();
     const outsideId = randomUUID();
     const keys = new Set<string>();
-    let migrated = false;
     context.after(async () => {
       try {
-        if (!migrated) return;
-        const orders = await db
-          .select({ id: workOrders.id })
-          .from(workOrders)
-          .where(eq(workOrders.clientId, clientId));
-        const ids = orders.map(({ id }) => id);
-        await db.delete(workOrderAttachments).where(inArray(workOrderAttachments.workOrderId, ids));
-        await db.delete(workOrderLogs).where(inArray(workOrderLogs.workOrderId, ids));
-        await db
-          .delete(workOrderEvents)
-          .where(inArray(sql<string>`${workOrderEvents.data}->>'workOrderId'`, ids));
-        await db
-          .delete(workOrderStatusHistory)
-          .where(inArray(workOrderStatusHistory.workOrderId, ids));
-        await db.delete(workOrders).where(inArray(workOrders.clientId, [clientId, outsideId]));
-        await db.delete(itemProjections).where(eq(itemProjections.clientId, clientId));
-        await clearReportingClients(db, [clientId, outsideId]);
-        if (keys.size) {
-          await db.delete(workOrderReceipts).where(inArray(workOrderReceipts.key, [...keys]));
-          await redis.del(...keys);
-        }
+        if (keys.size) await redis.del(...keys);
       } finally {
-        await app.close();
+        try {
+          await app.close();
+        } finally {
+          await closeDatabase();
+        }
       }
     });
 
     await migrateTestDatabase(db);
-    migrated = true;
     await db.execute(sql.raw(await readFile('seeds/work-order-sla.sql', 'utf8')));
     await app.listen(0, '127.0.0.1');
     const url = (await app.getUrl()) + '/api/v1/work-orders';
@@ -173,8 +152,8 @@ test(
         .setExpirationTime('5m')
         .sign(privateKey),
     });
-    const owner = await sign(reporterId, clientId);
-    const peer = await sign(residentId, clientId, [unit.id]);
+    const owner = await sign(reporterId, clientId, [unit.id]);
+    const peer = await sign(residentId, clientId);
     const outsider = await sign(outsiderId, outsideId);
     const get = (path: string, actor: typeof owner) =>
       fetch(url + path, { headers: { Authorization: 'Bearer ' + actor.token } });
@@ -377,6 +356,15 @@ test(
       envelope('identity', 'ClientAccessSnapshot', {
         ...profile.access,
         membershipRevision: 4,
+        members: [reportingMember(reporterId, 'client_user'), resident],
+      }),
+    );
+    assert.equal(await errorCode(await get('/' + privateOrder.id, owner), 401), 'MEMBERSHIP_STALE');
+
+    await consumer.handle(
+      envelope('identity', 'ClientAccessSnapshot', {
+        ...profile.access,
+        membershipRevision: 5,
         active: false,
         manualHold: true,
       }),

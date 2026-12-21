@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import { randomUUID } from 'node:crypto';
+import { queueAudit } from '../audit/audit-record';
 import { Database } from '../database/database';
-import { workOrderEvents, type WorkOrderDownloadAudit } from '../database/work-order-schema';
+import { requireCurrentMembership } from '../projections/current-membership';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
-import { correlationContext } from '../shared/request-context';
 import { requireWorkOrder } from './work-order-access';
 import { readWorkOrderDetails } from './work-order-detail';
 import type { ListWorkOrdersDto } from './work-order-dto';
@@ -25,7 +25,15 @@ export class WorkOrderDownloads {
       return { order, details };
     }, snapshot);
     const content = await ticketPdf(order, details, language);
-    await this.audit(user, [order.clientId], 'work_order.pdf_download', { type: 'work_order', id });
+    await requireCurrentMembership(this.database.client, user);
+    await queueAudit(this.database.client, [
+      {
+        actor: user.sub,
+        clientId: order.clientId,
+        action: 'work_order.pdf_download',
+        target: { type: 'work_order', id },
+      },
+    ]);
     return { content, number: order.number };
   }
 
@@ -35,6 +43,7 @@ export class WorkOrderDownloads {
     const clients = new Set<string | null>();
     const rows = [csvHeader];
     await this.database.client.transaction(async (transaction) => {
+      await requireCurrentMembership(transaction, user);
       const filtered = readWorkOrders(transaction, user, scoped, new Date());
       for (let offset = 0; ; offset += csvBatchSize) {
         const orders = await transaction
@@ -55,36 +64,17 @@ export class WorkOrderDownloads {
 
     if (!clients.size) clients.add(isUUID(user.orgId) ? (user.orgId as string) : null);
     const content = Buffer.from(rows.join(''));
-    await this.audit(user, [...clients], 'work_order.csv_download', {
-      type: 'work_order_export',
-      id: randomUUID(),
-    });
-    return content;
-  }
-
-  private audit(
-    user: AuthenticatedUser,
-    clients: (string | null)[],
-    action: WorkOrderDownloadAudit['action'],
-    target: WorkOrderDownloadAudit['target'],
-  ) {
-    const correlation = correlationContext.getStore();
-    const correlationId =
-      correlation && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(correlation) ? correlation : randomUUID();
-    return this.database.client.insert(workOrderEvents).values(
-      clients.map((clientId): typeof workOrderEvents.$inferInsert => ({
-        type: 'AuditRecorded',
-        occurredAt: new Date(),
-        data: {
-          actor: user.sub,
-          clientId,
-          action,
-          target,
-          outcome: 'succeeded',
-          correlationId,
-          changedFields: [],
-        },
+    await requireCurrentMembership(this.database.client, user);
+    const target = { type: 'work_order_export', id: randomUUID() };
+    await queueAudit(
+      this.database.client,
+      [...clients].map((clientId) => ({
+        actor: user.sub,
+        clientId,
+        action: 'work_order.csv_download',
+        target,
       })),
     );
+    return content;
   }
 }

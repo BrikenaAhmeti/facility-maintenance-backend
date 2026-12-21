@@ -6,13 +6,12 @@ import {
   type INestApplication,
   type NestApplicationOptions,
 } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
+import { APP_PIPE } from '@nestjs/core';
 import { CqrsModule } from '@nestjs/cqrs';
 import helmet from 'helmet';
 import { JwtGuard, RolesGuard } from './auth-guards';
 import { EventPublisher } from './event-publisher';
 import { eventService } from './event';
-import { HttpExceptionFilter } from './http-exception-filter';
 import { Metrics, MetricsController } from './metrics';
 import { RabbitMqClient } from './rabbitmq-client';
 import { RedisClient } from './redis-client';
@@ -33,9 +32,8 @@ import { SharedLogger } from './shared-logger';
     RedisClient,
     RabbitMqClient,
     EventPublisher,
-    { provide: APP_FILTER, useClass: HttpExceptionFilter },
-    { provide: APP_GUARD, useClass: JwtGuard },
-    { provide: APP_GUARD, useClass: RolesGuard },
+    JwtGuard,
+    RolesGuard,
     {
       provide: APP_PIPE,
       useFactory: () =>
@@ -47,7 +45,7 @@ import { SharedLogger } from './shared-logger';
         }),
     },
   ],
-  exports: [CqrsModule, RedisClient, RabbitMqClient, EventPublisher],
+  exports: [CqrsModule, RedisClient, RabbitMqClient, EventPublisher, JwtGuard, RolesGuard],
 })
 export class SharedModule {
   static forService(name: string): DynamicModule {
@@ -58,7 +56,11 @@ export class SharedModule {
     };
   }
 
-  static configure(app: INestApplication, options: NestApplicationOptions) {
+  static configure(
+    app: INestApplication,
+    options: NestApplicationOptions,
+    exposedHeaders: string[] = [],
+  ) {
     if (options.logger === undefined) app.useLogger(app.get(SharedLogger));
 
     const requests = app.get(RequestMiddleware);
@@ -67,7 +69,7 @@ export class SharedModule {
     app.enableCors({
       origin: [app.get(SharedConfig).corsOrigin],
       credentials: true,
-      exposedHeaders: [correlationIdHeader],
+      exposedHeaders: [correlationIdHeader, ...exposedHeaders],
     });
   }
 }

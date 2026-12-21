@@ -8,6 +8,7 @@ import {
   type IQueryHandler,
 } from '@nestjs/cqrs';
 import { and, eq } from 'drizzle-orm';
+import { queueAudit } from '../audit/audit-record';
 import { Database, type DatabaseTransaction } from '../database/database';
 import { clientAccessProjections } from '../database/maintenance-schema';
 import {
@@ -19,6 +20,7 @@ import {
   type WorkOrderVisit,
 } from '../database/work-order-billing-schema';
 import type { WorkOrder } from '../database/work-order-schema';
+import { requireCurrentMembership } from '../projections/current-membership';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
 import { isAssignedTechnician, requireWorkOrder } from './work-order-access';
 import {
@@ -107,14 +109,15 @@ export class ReadWorkOrderEstimateQuery extends Query<BillingDetails> {
 export class ReadWorkOrderEstimateHandler implements IQueryHandler<ReadWorkOrderEstimateQuery> {
   constructor(private readonly database: Database) {}
 
-  execute({ user, id }: ReadWorkOrderEstimateQuery) {
-    return this.database.client.transaction(
+  async execute({ user, id }: ReadWorkOrderEstimateQuery) {
+    const { clientId, ...details } = await this.database.client.transaction(
       async (transaction) => {
         const order = await requireWorkOrder(transaction, user, id);
         await requireEstimateAccess(transaction, user, order, 'read', new Date());
         const visit = await readWorkOrderVisit(transaction, id);
         const estimate = visit && (await latestWorkOrderEstimate(transaction, id));
         return {
+          clientId: order.clientId,
           visit: visit ? visitRecord(visit) : null,
           estimate: estimate ? estimateRecord(estimate) : null,
           charges: visit?.charges ?? null,
@@ -122,6 +125,15 @@ export class ReadWorkOrderEstimateHandler implements IQueryHandler<ReadWorkOrder
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
+    await queueAudit(this.database.client, [
+      {
+        actor: user.sub,
+        clientId,
+        action: 'work_order.read_estimate',
+        target: { type: 'work_order', id },
+      },
+    ]);
+    return details;
   }
 }
 
@@ -162,9 +174,27 @@ export class ChangeWorkOrderEstimateHandler implements ICommandHandler<ChangeWor
         });
       }
       const current = await latestWorkOrderEstimate(transaction, id);
-      return change.type === 'propose'
+      const estimate = await (change.type === 'propose'
         ? this.propose(transaction, visit, current, user.sub, change.input, now)
-        : this.decide(transaction, current, user.sub, change.input, now);
+        : this.decide(transaction, current, user.sub, change.input, now));
+      await queueAudit(
+        transaction,
+        [
+          {
+            actor: user.sub,
+            clientId: order.clientId,
+            action:
+              change.type === 'propose'
+                ? 'work_order.propose_estimate'
+                : 'work_order.decide_estimate',
+            target: { type: 'work_order', id },
+            changedFields:
+              change.type === 'propose' ? ['revision', 'quote'] : ['state', 'decidedAt'],
+          },
+        ],
+        now,
+      );
+      return estimate;
     });
   }
 
@@ -264,7 +294,10 @@ export class ReadWorkOrderRatesHandler implements IQueryHandler<ReadWorkOrderRat
 }
 
 export class EditWorkOrderRatesCommand extends Command<WorkOrderRates> {
-  constructor(readonly input: EditWorkOrderRatesDto) {
+  constructor(
+    readonly user: AuthenticatedUser,
+    readonly input: EditWorkOrderRatesDto,
+  ) {
     super();
   }
 }
@@ -273,17 +306,30 @@ export class EditWorkOrderRatesCommand extends Command<WorkOrderRates> {
 export class EditWorkOrderRatesHandler implements ICommandHandler<EditWorkOrderRatesCommand> {
   constructor(private readonly database: Database) {}
 
-  async execute({ input }: EditWorkOrderRatesCommand) {
+  execute({ user, input }: EditWorkOrderRatesCommand) {
     if (input.hourlyRateCents === undefined && input.extraVisitCents === undefined)
       throw new BadRequestException('Provide at least one work order rate');
-    const [rates] = await this.database.client
-      .update(workOrderRates)
-      .set(input)
-      .where(eq(workOrderRates.id, 1))
-      .returning({
-        hourlyRateCents: workOrderRates.hourlyRateCents,
-        extraVisitCents: workOrderRates.extraVisitCents,
-      });
-    return rates;
+    return this.database.client.transaction(async (transaction) => {
+      await requireCurrentMembership(transaction, user, true);
+      const [rates] = await transaction
+        .update(workOrderRates)
+        .set(input)
+        .where(eq(workOrderRates.id, 1))
+        .returning({
+          hourlyRateCents: workOrderRates.hourlyRateCents,
+          extraVisitCents: workOrderRates.extraVisitCents,
+        });
+      await queueAudit(transaction, [
+        {
+          actor: user.sub,
+          action: 'work_order.update_rates',
+          target: { type: 'work_order_rates' },
+          changedFields: Object.entries(input)
+            .filter(([, value]) => value !== undefined)
+            .map(([key]) => key),
+        },
+      ]);
+      return rates;
+    });
   }
 }

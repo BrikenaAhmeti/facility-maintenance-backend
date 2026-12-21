@@ -1,4 +1,4 @@
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { SignJWT } from 'jose';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
@@ -32,7 +32,7 @@ import {
 const hourMs = 60 * 60_000;
 
 test(
-  'reports covered items once across replicas and publishes WorkOrderCreated',
+  'reports covered items once across replicas and publishes a redacted v1 audit event',
   { skip: process.env.E2E_USE_SERVICES !== 'true', timeout: 30_000 },
   async (context) => {
     const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -74,7 +74,15 @@ test(
         const orderIds = orders.map(({ id }) => id);
         await database
           .delete(workOrderEvents)
-          .where(inArray(sql<string>`${workOrderEvents.data}->>'workOrderId'`, orderIds));
+          .where(
+            or(
+              inArray(sql<string>`${workOrderEvents.data}->>'workOrderId'`, orderIds),
+              and(
+                eq(workOrderEvents.type, 'AuditRecorded'),
+                eq(sql<string>`${workOrderEvents.data}->>'actor'`, reporterId),
+              ),
+            ),
+          );
         await database
           .delete(workOrderStatusHistory)
           .where(inArray(workOrderStatusHistory.workOrderId, orderIds));
@@ -111,21 +119,18 @@ test(
       { orgId: selfClientId, maintenanceMode: 'self', ...event },
     ]);
     const projections = app.get(MaintenanceProjections);
-    await seedReportingClient(
-      projections,
-      reportingClient(
-        managedClientId,
-        'managed',
-        [reportingMember(reporterId, 'client_user', [ownUnitId])],
-        managedSite,
-      ),
-      [
-        reportingNode(managedClientId, managedSite, [root]),
-        reportingNode(managedClientId, managedSite, [root, unit], ownUnitId),
-        reportingNode(managedClientId, managedSite, locationPath, ownUnitId),
-        reportingNode(managedClientId, managedSite, restrictedPath, restrictedUnitId),
-      ],
+    const profile = reportingClient(
+      managedClientId,
+      'managed',
+      [reportingMember(reporterId, 'client_user', [ownUnitId])],
+      managedSite,
     );
+    await seedReportingClient(projections, profile, [
+      reportingNode(managedClientId, managedSite, [root]),
+      reportingNode(managedClientId, managedSite, [root, unit], ownUnitId),
+      reportingNode(managedClientId, managedSite, locationPath, ownUnitId),
+      reportingNode(managedClientId, managedSite, restrictedPath, restrictedUnitId),
+    ]);
     await seedReportingClient(
       projections,
       reportingClient(selfClientId, 'self', [reportingMember(reporterId, 'client_user')], selfSite),
@@ -170,12 +175,18 @@ test(
     const { queue } = await channel.assertQueue('', { exclusive: true });
     await channel.assertExchange(eventExchange, 'topic', { durable: true });
     await channel.bindQueue(queue, eventExchange, 'WorkOrderCreated');
+    await channel.bindQueue(queue, eventExchange, 'AuditRecorded');
     await Promise.all([app.listen(0, '127.0.0.1'), replica.listen(0, '127.0.0.1')]);
     const url = await app.getUrl();
     const replicaUrl = await replica.getUrl();
 
     const sign = (orgId: string, unitIds: string[]) =>
-      new SignJWT({ orgId, unitIds, roles: ['client_user'], mode: 'self' })
+      new SignJWT({
+        orgId,
+        unitIds,
+        roles: ['client_user'],
+        mode: orgId === managedClientId ? 'managed' : 'self',
+      })
         .setProtectedHeader({ alg: 'RS256' })
         .setSubject(reporterId)
         .setExpirationTime('5m')
@@ -188,12 +199,14 @@ test(
       description: 'Trips after use',
       priority: 'urgent',
     };
+    const correlationId = randomUUID();
     const post = (target: string, token: string, body: object, key?: string) =>
       fetch(`${target}/api/v1/work-orders`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
+          'X-Correlation-Id': correlationId,
           ...(key && { 'Idempotency-Key': key }),
         },
         body: JSON.stringify(body),
@@ -264,14 +277,22 @@ test(
 
     const deadline = Date.now() + 8_000;
     const published: EventEnvelope[] = [];
+    const audits: EventEnvelope[] = [];
     while (true) {
-      assert.ok(Date.now() < deadline, 'Timed out waiting for WorkOrderCreated');
+      assert.ok(Date.now() < deadline, 'Timed out waiting for work-order events');
       const delivery = await channel.get(queue, { noAck: true });
       if (delivery) {
         const event = decodeEvent(delivery.content);
         if (isRecord(event.data) && event.data.workOrderId === order.id) published.push(event);
+        if (
+          event.type === 'AuditRecorded' &&
+          isRecord(event.data) &&
+          event.data.actor === reporterId &&
+          event.data.outcome === 'succeeded'
+        )
+          audits.push(event);
       } else {
-        if (published.length) break;
+        if (published.length && audits.length) break;
         await delay(50);
       }
     }
@@ -281,6 +302,18 @@ test(
       version: 1,
       producer: 'maintenance',
       data: { workOrderId: order.id, number: order.number },
+    });
+    assert.equal(audits.length, 1);
+    assert.equal(audits[0].version, 1);
+    assert.equal(audits[0].producer, 'maintenance');
+    assert.deepEqual(audits[0].data, {
+      actor: reporterId,
+      clientId: managedClientId,
+      action: 'work_order.report',
+      target: { type: 'work_order', id: order.id },
+      outcome: 'succeeded',
+      correlationId,
+      changedFields: ['status', 'priority', 'team', 'dueAt'],
     });
     for (const [itemId, status, code] of [
       [itemIds.restricted, 404, 'ITEM_NOT_FOUND'],
@@ -321,6 +354,15 @@ test(
       clientId: selfClientId,
     });
     assert.equal(Date.parse(selfOrder.dueAt) - Date.parse(selfOrder.createdAt), 48 * hourMs);
+    await projections.saveClientAccess({
+      ...profile.access,
+      membershipRevision: 2,
+      members: [reportingMember(reporterId, 'client_user')],
+    });
+    assert.ok((await redis.pttl(redisKey)) > 0);
+    const stale = await post(replicaUrl, managed, input, key);
+    assert.equal(stale.status, 401);
+    assert.partialDeepStrictEqual(await stale.json(), { code: 'MEMBERSHIP_STALE' });
     await channel.close();
   },
 );

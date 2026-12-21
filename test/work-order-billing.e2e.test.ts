@@ -24,6 +24,7 @@ import {
   reportingClient,
   reportingMember,
   reportingNode,
+  seedPlatformAccess,
   seedReportingClient,
 } from './reporting-projections';
 
@@ -149,6 +150,11 @@ test(
     const dispatcher = await actor('dispatcher');
     const platformAdmin = await actor('platform_admin');
     const platformTech = await actor('our_technician');
+    await seedPlatformAccess(database, [
+      [dispatcher.id, 'dispatcher'],
+      [platformAdmin.id, 'platform_admin'],
+      [platformTech.id, 'our_technician'],
+    ]);
     await schedule(platformTech, null);
 
     async function client(mode: 'managed' | 'self', limit: number | null) {
@@ -380,7 +386,17 @@ test(
           revision: estimate.revision,
           decision: 'approve',
         });
-        await request(await actor('client_admin', randomUUID()), decision, 'POST', 404, {
+        const otherClientId = randomUUID();
+        const otherAdmin = await actor('client_admin', otherClientId);
+        await projections.saveClientAccess(
+          reportingClient(
+            otherClientId,
+            'managed',
+            [reportingMember(otherAdmin.id, 'client_admin')],
+            randomUUID(),
+          ).access,
+        );
+        await request(otherAdmin, decision, 'POST', 404, {
           revision: estimate.revision,
           decision: 'approve',
         });

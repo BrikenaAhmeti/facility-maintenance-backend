@@ -13,7 +13,10 @@ import type {
   ClientAccessSnapshotEvent,
   ClientPlanSnapshotEvent,
 } from '../projections/snapshot-events';
-import type { ClientTeamSnapshotEvent } from '../projections/team-events';
+import type {
+  ClientTeamSnapshotEvent,
+  PlatformTeamMemberSnapshotEvent,
+} from '../projections/team-events';
 
 export const technicianRole = pgEnum('technician_role', ['our_technician', 'client_technician']);
 export const maintenanceMode = pgEnum('maintenance_mode', ['self', 'managed']);
@@ -85,6 +88,13 @@ export const clientAccessProjections = pgTable('client_access_projections', {
   orgId: text('org_id').primaryKey(),
   revision: bigint('revision', { mode: 'number' }).notNull(),
   snapshot: jsonb('snapshot').$type<ClientAccessSnapshotEvent>().notNull(),
+});
+
+export const platformAccessProjections = pgTable('platform_access_projections', {
+  userId: text('user_id').primaryKey(),
+  role: text('role').$type<PlatformTeamMemberSnapshotEvent['role']>().notNull(),
+  active: boolean('active').notNull(),
+  revision: bigint('revision', { mode: 'number' }).notNull(),
 });
 
 export const clientPlanProjections = pgTable('client_plan_projections', {

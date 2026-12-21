@@ -6,5 +6,6 @@ export const correlationIdHeader = 'x-correlation-id';
 export const correlationContext = new AsyncLocalStorage<string>();
 
 export function requestCorrelationId(request: Request) {
-  return request.get(correlationIdHeader)?.trim() || randomUUID();
+  const value = request.get(correlationIdHeader)?.trim();
+  return value && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(value) ? value : randomUUID();
 }

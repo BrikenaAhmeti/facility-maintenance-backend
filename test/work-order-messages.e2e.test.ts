@@ -1,11 +1,14 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { SignJWT } from 'jose';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Database } from '../src/database/database';
-import { technicianProjections } from '../src/database/maintenance-schema';
+import {
+  platformAccessProjections,
+  technicianProjections,
+} from '../src/database/maintenance-schema';
 import { shifts } from '../src/database/schedule-schema';
 import {
   workOrderEvents,
@@ -23,6 +26,7 @@ import {
   clearReportingClients,
   reportingClient,
   reportingMember,
+  seedPlatformAccess,
   seedReportingClient,
 } from './reporting-projections';
 
@@ -49,7 +53,7 @@ test(
     const id = randomUUID();
     const sign = async (role: string, orgId: string | null = clientId): Promise<Actor> => {
       const id = randomUUID();
-      const token = await new SignJWT({ roles: [role], orgId })
+      const token = await new SignJWT({ roles: [role], orgId, unitIds: [] })
         .setProtectedHeader({ alg: 'RS256' })
         .setSubject(id)
         .setExpirationTime('5m')
@@ -62,14 +66,31 @@ test(
     const inactiveAdmin = await sign('client_admin');
     const original = await sign('client_technician');
     const replacement = await sign('client_technician');
-    const foreignAdmin = await sign('client_admin', randomUUID());
+    const foreignClientId = randomUUID();
+    const foreignAdmin = await sign('client_admin', foreignClientId);
     const staff = await sign('platform_admin', null);
     const outbox = eq(sql<string>`${workOrderEvents.data}->>'workOrderId'`, id);
     let migrated = false;
     context.after(async () => {
       try {
         if (!migrated) return;
-        await database.delete(workOrderEvents).where(outbox);
+        await database
+          .delete(workOrderEvents)
+          .where(
+            or(
+              outbox,
+              and(
+                eq(workOrderEvents.type, 'AuditRecorded'),
+                or(
+                  inArray(sql<string>`${workOrderEvents.data}->>'clientId'`, [
+                    clientId,
+                    foreignClientId,
+                  ]),
+                  eq(sql<string>`${workOrderEvents.data}->>'actor'`, staff.id),
+                ),
+              ),
+            ),
+          );
         await database.delete(workOrderLogs).where(eq(workOrderLogs.workOrderId, id));
         await database
           .delete(workOrderStatusHistory)
@@ -78,7 +99,10 @@ test(
         await database
           .delete(technicianProjections)
           .where(eq(technicianProjections.userId, replacement.id));
-        await clearReportingClients(database, [clientId]);
+        await database
+          .delete(platformAccessProjections)
+          .where(eq(platformAccessProjections.userId, staff.id));
+        await clearReportingClients(database, [clientId, foreignClientId]);
       } finally {
         await app.close();
       }
@@ -86,8 +110,18 @@ test(
 
     await migrateTestDatabase(database);
     migrated = true;
+    await seedPlatformAccess(database, [[staff.id, 'platform_admin']]);
+    const projections = app.get(MaintenanceProjections);
+    await projections.saveClientAccess(
+      reportingClient(
+        foreignClientId,
+        'self',
+        [reportingMember(foreignAdmin.id, 'client_admin')],
+        randomUUID(),
+      ).access,
+    );
     await seedReportingClient(
-      app.get(MaintenanceProjections),
+      projections,
       reportingClient(
         clientId,
         'self',
@@ -150,6 +184,8 @@ test(
     const { queue } = await channel.assertQueue('', { exclusive: true });
     await channel.assertExchange(eventExchange, 'topic', { durable: true });
     await channel.bindQueue(queue, eventExchange, 'WorkOrderMessagePosted');
+    const { queue: auditQueue } = await channel.assertQueue('', { exclusive: true });
+    await channel.bindQueue(auditQueue, eventExchange, 'AuditRecorded');
     await app.listen(0, '127.0.0.1');
     const base = `${await app.getUrl()}/api/v1/work-orders/${id}`;
     const request = async <T = unknown>(
@@ -213,10 +249,14 @@ test(
     assert.deepEqual((await request<MessagePage>(reporter, '/messages?page=2&pageSize=1')).data, [
       first,
     ]);
-    for (const actor of [resident, foreignAdmin, inactiveAdmin, staff]) {
+    for (const actor of [resident, foreignAdmin, staff]) {
       await request(actor, '/messages', 404);
       await post(actor, { clientMessageId: randomUUID(), text: 'Not a participant' }, 404);
     }
+    assert.partialDeepStrictEqual(await request(inactiveAdmin, '/messages', 403), {
+      code: 'MEMBERSHIP_REQUIRED',
+    });
+    await post(inactiveAdmin, { clientMessageId: randomUUID(), text: 'Not a participant' }, 403);
 
     await request(admin, '/assignment', 200, 'PATCH', { assigneeId: replacement.id });
     await request(original, '/messages', 404);
@@ -275,6 +315,28 @@ test(
       });
     }
     assert.equal(await channel.get(queue, { noAck: true }), false);
+    const messageAudits: unknown[] = [];
+    while (true) {
+      const delivery = await channel.get(auditQueue, { noAck: true });
+      if (!delivery) {
+        if (messageAudits.length >= 3) break;
+        assert.ok(Date.now() < deadline, 'Message audits were not published');
+        await delay(25);
+        continue;
+      }
+      const event = decodeEvent(delivery.content);
+      const data = event.data as { clientId?: string; action?: string; outcome?: string };
+      if (
+        data.clientId === clientId &&
+        data.action === 'work_order.post_message' &&
+        data.outcome === 'succeeded'
+      ) {
+        assert.equal(event.version, 1);
+        assert.doesNotMatch(JSON.stringify(data), /Please check|I will check|new technician/);
+        messageAudits.push(data);
+      }
+    }
+    assert.equal(messageAudits.length, 3);
     await channel.close();
   },
 );

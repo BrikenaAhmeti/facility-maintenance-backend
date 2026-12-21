@@ -13,9 +13,11 @@ import {
   type IQueryHandler,
 } from '@nestjs/cqrs';
 import { and, eq, gt, gte, lt, ne } from 'drizzle-orm';
+import { queueAudit } from '../audit/audit-record';
 import { Database, type DatabaseTransaction } from '../database/database';
 import { technicianProjections } from '../database/maintenance-schema';
 import { absences, scheduleSettings, shifts, substitutions } from '../database/schedule-schema';
+import { requireCurrentMembership } from '../projections/current-membership';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
 import { addDays, localTime, scheduleTimeZone, shiftTemplates, weekday } from './schedule-calendar';
 import type { AbsenceDto, ShiftDto } from './schedule-dto';
@@ -109,9 +111,13 @@ async function saveShift(
         await substitute(transaction, orgId, id, substitution.date, substitution.technicianId);
       }
     }
-    return;
+    return id;
   }
-  await transaction.insert(shifts).values({ ...input, orgId });
+  const [created] = await transaction
+    .insert(shifts)
+    .values({ ...input, orgId })
+    .returning({ id: shifts.id });
+  return created.id;
 }
 
 async function substitute(
@@ -253,14 +259,28 @@ export class ChangeScheduleHandler implements ICommandHandler<ChangeScheduleComm
     return this.database.client.transaction(async (transaction) => {
       const orgId = await scheduleTeam(transaction, user, new Date());
       await lockSchedule(transaction, orgId);
+      await requireCurrentMembership(transaction, user, true);
       await scheduleTeam(transaction, user, new Date());
+      const audit = (action: string, type: string, id: string, changedFields: string[] = []) =>
+        queueAudit(transaction, [
+          { actor: user.sub, clientId: orgId, action, target: { type, id }, changedFields },
+        ]);
       switch (change.type) {
-        case 'saveShift':
-          await saveShift(transaction, orgId, change.input, change.id);
+        case 'saveShift': {
+          const id = await saveShift(transaction, orgId, change.input, change.id);
+          await audit(change.id ? 'schedule.update_shift' : 'schedule.create_shift', 'shift', id, [
+            'technicianId',
+            'cityCode',
+            'weekday',
+            'startMinute',
+            'endMinute',
+          ]);
           break;
+        }
         case 'deleteShift':
           await requireShift(transaction, orgId, change.id);
           await transaction.delete(shifts).where(eq(shifts.id, change.id));
+          await audit('schedule.delete_shift', 'shift', change.id);
           break;
         case 'absence': {
           const { technicianId, date } = change.input;
@@ -275,10 +295,22 @@ export class ChangeScheduleHandler implements ICommandHandler<ChangeScheduleComm
             await transaction
               .delete(absences)
               .where(and(eq(absences.technicianId, technicianId), eq(absences.date, date)));
+          await audit(
+            change.absent ? 'schedule.mark_absence' : 'schedule.clear_absence',
+            'technician',
+            technicianId,
+            ['date'],
+          );
           break;
         }
         case 'substitute':
           await substitute(transaction, orgId, change.id, change.date, change.technicianId);
+          await audit(
+            change.technicianId ? 'schedule.set_substitute' : 'schedule.clear_substitute',
+            'shift',
+            change.id,
+            ['date', 'technicianId'],
+          );
           break;
         case 'settings':
           if (!orgId)
@@ -290,6 +322,9 @@ export class ChangeScheduleHandler implements ICommandHandler<ChangeScheduleComm
               target: scheduleSettings.orgId,
               set: { notifyAllQualified: change.enabled },
             });
+          await audit('schedule.update_settings', 'schedule_settings', orgId, [
+            'notifyAllQualified',
+          ]);
           break;
       }
     });

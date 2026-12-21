@@ -1,4 +1,10 @@
 import { Module } from '@nestjs/common';
+import {
+  AuditAttemptGuard,
+  AuditExceptionFilter,
+  MaintenanceMembershipGuard,
+  MaintenanceReads,
+} from './audit/audit-http';
 import { DashboardCache } from './dashboard/dashboard-cache';
 import { DashboardController } from './dashboard/dashboard-controller';
 import {
@@ -60,6 +66,10 @@ import { WorkOrderStorage } from './work-orders/work-order-storage';
   ],
   providers: [
     Database,
+    AuditAttemptGuard,
+    AuditExceptionFilter,
+    MaintenanceMembershipGuard,
+    MaintenanceReads,
     DashboardCache,
     ReadDashboardSummaryHandler,
     ReadDashboardTechniciansHandler,

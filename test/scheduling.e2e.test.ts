@@ -135,7 +135,10 @@ test(
       reportingClient(
         otherOrgId,
         'self',
-        [reportingMember(foreign.id, 'client_admin')],
+        [
+          reportingMember(foreign.id, 'client_admin'),
+          reportingMember(foreignTechnician.id, 'client_technician'),
+        ],
         randomUUID(),
       ),
       [],
@@ -188,6 +191,11 @@ test(
       membershipRevision: 1,
     };
     await deliver('PlatformTeamMemberSnapshot', platformMember);
+    await deliver('PlatformTeamMemberSnapshot', {
+      ...platformMember,
+      userId: dispatcher.id,
+      role: 'dispatcher',
+    });
     await deliver('PlatformTeamMemberSnapshot', {
       ...platformMember,
       userId: outside,
@@ -450,6 +458,30 @@ test(
         );
         assert.equal((await events(id, 'WorkOrderAssigned')).length, 1);
         assert.equal((await events(id, 'WorkOrderAcknowledged')).length, 1);
+        const audits = await database
+          .select({ data: workOrderEvents.data })
+          .from(workOrderEvents)
+          .where(
+            and(
+              eq(workOrderEvents.type, 'AuditRecorded'),
+              eq(sql<string>`${workOrderEvents.data}->>'action'`, 'work_order.claimed'),
+              eq(sql<string>`${workOrderEvents.data}->'target'->>'id'`, id),
+            ),
+          );
+        const successful = audits.filter(
+          ({ data }) => 'outcome' in data && data.outcome === 'succeeded',
+        );
+        assert.equal(successful.length, 1);
+        assert.partialDeepStrictEqual(successful[0].data, {
+          actor: winner.id,
+          clientId: orgId,
+          outcome: 'succeeded',
+        });
+        assert.ok(
+          audits.some(
+            ({ data }) => 'outcome' in data && data.actor === other.id && data.outcome === 'failed',
+          ),
+        );
 
         const eta = {
           status: 'en_route',
@@ -567,5 +599,16 @@ test(
     await deliver('ClientTeamSnapshot', team);
     await request(supervisor, monday, 403);
     await request(supervisor, selfJob + '/assignment', 404, 'PATCH', { assigneeId: replacement });
+
+    await deliver('PlatformTeamMemberSnapshot', {
+      ...platformMember,
+      active: false,
+      status: 'deactivated',
+      membershipRevision: 2,
+    });
+    await deliver('PlatformTeamMemberSnapshot', platformMember);
+    assert.partialDeepStrictEqual(await request(platformTechnician, '/work-orders/offers', 403), {
+      code: 'MEMBERSHIP_REQUIRED',
+    });
   },
 );

@@ -22,6 +22,7 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       NEST_LOG_LEVEL: ${NEST_LOG_LEVEL:-}
+      DEMO_SERVED_BY: ${DEMO_SERVED_BY:-false}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:-}
       PORT: 3000

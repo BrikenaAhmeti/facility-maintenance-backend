@@ -13,6 +13,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
+import { Audited } from '../audit/audit-http';
 import { CurrentUser, Roles, type AuthenticatedUser } from '../shared/auth-decorators';
 import { ChangeScheduleCommand, ReadScheduleQuery } from './schedule-commands';
 import {
@@ -34,18 +35,21 @@ export class ScheduleController {
   ) {}
 
   @Get()
+  @Audited('schedule.read_week', 'schedule', true)
   @Header('Cache-Control', 'no-store')
   read(@CurrentUser() user: AuthenticatedUser, @Query() { weekStart }: ScheduleQueryDto) {
     return this.queries.execute(new ReadScheduleQuery(user, weekStart));
   }
 
   @Post('shifts')
+  @Audited('schedule.create_shift', 'shift')
   @HttpCode(204)
   create(@CurrentUser() user: AuthenticatedUser, @Body() input: ShiftDto) {
     return this.commands.execute(new ChangeScheduleCommand(user, { type: 'saveShift', input }));
   }
 
   @Put('shifts/:id')
+  @Audited('schedule.update_shift', 'shift')
   @HttpCode(204)
   update(
     @CurrentUser() user: AuthenticatedUser,
@@ -56,12 +60,14 @@ export class ScheduleController {
   }
 
   @Delete('shifts/:id')
+  @Audited('schedule.delete_shift', 'shift')
   @HttpCode(204)
   remove(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.commands.execute(new ChangeScheduleCommand(user, { type: 'deleteShift', id }));
   }
 
   @Put('absences/:technicianId/:date')
+  @Audited('schedule.mark_absence', 'technician')
   @HttpCode(204)
   markAbsent(@CurrentUser() user: AuthenticatedUser, @Param() input: AbsenceDto) {
     return this.commands.execute(
@@ -70,6 +76,7 @@ export class ScheduleController {
   }
 
   @Delete('absences/:technicianId/:date')
+  @Audited('schedule.clear_absence', 'technician')
   @HttpCode(204)
   clearAbsence(@CurrentUser() user: AuthenticatedUser, @Param() input: AbsenceDto) {
     return this.commands.execute(
@@ -78,6 +85,7 @@ export class ScheduleController {
   }
 
   @Put('shifts/:id/substitutions/:date')
+  @Audited('schedule.set_substitute', 'shift')
   @HttpCode(204)
   replace(
     @CurrentUser() user: AuthenticatedUser,
@@ -90,12 +98,14 @@ export class ScheduleController {
   }
 
   @Delete('shifts/:id/substitutions/:date')
+  @Audited('schedule.clear_substitute', 'shift')
   @HttpCode(204)
   clearReplacement(@CurrentUser() user: AuthenticatedUser, @Param() { id, date }: ShiftDateDto) {
     return this.commands.execute(new ChangeScheduleCommand(user, { type: 'substitute', id, date }));
   }
 
   @Patch('settings')
+  @Audited('schedule.update_settings', 'schedule_settings')
   @HttpCode(204)
   settings(
     @CurrentUser() user: AuthenticatedUser,

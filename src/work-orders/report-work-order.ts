@@ -2,6 +2,7 @@ import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Command, CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
 import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
+import { queueAudit } from '../audit/audit-record';
 import { DashboardCache } from '../dashboard/dashboard-cache';
 import { Database, type DatabaseTransaction } from '../database/database';
 import {
@@ -20,6 +21,7 @@ import {
   type WorkOrder,
   type WorkOrderReport,
 } from '../database/work-order-schema';
+import { requireCurrentMembership } from '../projections/current-membership';
 import type { AuthenticatedUser } from '../shared/auth-decorators';
 import { RedisClient } from '../shared/redis-client';
 import { planOpening } from '../scheduling/schedule-calendar';
@@ -83,11 +85,15 @@ export class ReportWorkOrderHandler implements ICommandHandler<ReportWorkOrderCo
       .digest('hex');
     const key = `work-orders:report:${digest}`;
     const cached = await this.redis.get(key).catch(() => null);
-    if (cached !== null) return JSON.parse(cached) as WorkOrderReport;
+    if (cached !== null) {
+      await requireCurrentMembership(this.database.client, user);
+      return JSON.parse(cached) as WorkOrderReport;
+    }
 
     const { response, expiresAt, clientId } = await this.database.client.transaction(
       async (transaction) => {
         await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+        await requireCurrentMembership(transaction, user, true);
         const now = new Date();
         const [previous] = await transaction
           .select()
@@ -303,6 +309,19 @@ export async function createReportedWorkOrder(
     occurredAt: now,
   });
   await queueWorkOrderEvents(transaction, order, 'WorkOrderCreated', null, now);
+  await queueAudit(
+    transaction,
+    [
+      {
+        actor: source === 'manual' ? reporterId : undefined,
+        clientId: order.clientId,
+        action: source === 'manual' ? 'work_order.report' : 'work_order.preventive_created',
+        target: { type: 'work_order', id: order.id },
+        changedFields: ['status', 'priority', 'team', 'dueAt'],
+      },
+    ],
+    now,
+  );
   await queueWorkOrderSiteUsage(transaction, order.clientId, site.ref, now);
   await queueWorkOrderDispatch(transaction, order.id, readyAt);
 

@@ -10,6 +10,7 @@ import {
   clientTeamProjections,
   itemProjections,
   nodeProjections,
+  platformAccessProjections,
   technicianProjections,
 } from '../database/maintenance-schema';
 import { InvalidEventError } from '../shared/event';
@@ -298,21 +299,49 @@ export class MaintenanceProjections {
     occurredAt,
     eventId,
   }: ProjectionEvent<PlatformTeamMemberSnapshotEvent>) {
-    if (data.role !== 'our_technician') return;
-    await saveTeamTechnicians(this.database.client, [
-      {
-        userId: data.userId,
-        orgId: null,
-        role: data.role,
-        skills: data.skills,
-        cityCodes: data.cityCodes,
-        allSkills: data.allSkills,
-        active: data.active && data.status === 'active',
-        teamRevision: data.membershipRevision,
-        occurredAt,
-        eventId,
-      },
-    ]);
+    const { userId, role, membershipRevision: revision } = data;
+    const active = data.active && data.status === 'active';
+    await this.database.client.transaction(async (transaction) => {
+      const { rowCount } = await transaction
+        .insert(platformAccessProjections)
+        .values({ userId, role, active, revision })
+        .onConflictDoUpdate({
+          target: platformAccessProjections.userId,
+          set: { role, active, revision },
+          setWhere: lt(platformAccessProjections.revision, revision),
+        });
+      if (!rowCount) return;
+      if (role === 'our_technician') {
+        await saveTeamTechnicians(transaction, [
+          {
+            userId,
+            orgId: null,
+            role,
+            skills: data.skills,
+            cityCodes: data.cityCodes,
+            allSkills: data.allSkills,
+            active,
+            teamRevision: revision,
+            occurredAt,
+            eventId,
+          },
+        ]);
+        return;
+      }
+      await transaction
+        .update(technicianProjections)
+        .set({ active: false, teamRevision: revision, occurredAt, eventId })
+        .where(
+          and(
+            eq(technicianProjections.userId, userId),
+            isNull(technicianProjections.orgId),
+            or(
+              isNull(technicianProjections.teamRevision),
+              lt(technicianProjections.teamRevision, revision),
+            ),
+          ),
+        );
+    });
   }
 
   async saveNodeChange({ data, occurredAt, eventId }: ProjectionEvent<NodeChangedEvent>) {

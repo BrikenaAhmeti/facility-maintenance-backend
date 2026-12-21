@@ -15,6 +15,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { AuditRecorded } from '../audit/audit-record';
 import type { LocationSegment } from '../projections/projection-events';
 import { workOrderStatuses } from '../work-orders/work-order-status';
 import type { WorkOrderCharges, WorkOrderSiteUsage } from './work-order-billing-schema';
@@ -337,22 +338,12 @@ export type WorkOrderChangeDetails = {
   etaMaxMinutes?: number;
 };
 
-export type WorkOrderDownloadAudit = {
-  actor: string;
-  clientId: string | null;
-  action: 'work_order.pdf_download' | 'work_order.csv_download';
-  target: { type: 'work_order' | 'work_order_export'; id: string };
-  outcome: 'succeeded';
-  correlationId: string;
-  changedFields: string[];
-};
-
 type WorkOrderEventData =
   | WorkOrderEventIds
   | WorkOrderProtection
   | WorkOrderCharges
   | WorkOrderSiteUsage
-  | WorkOrderDownloadAudit
+  | AuditRecorded
   | (WorkOrderEventIds & { messageId: string; authorId: string; participantIds: string[] })
   | (WorkOrderEventTarget & { recipientIds: string[] })
   | (WorkOrderEventTarget & {
