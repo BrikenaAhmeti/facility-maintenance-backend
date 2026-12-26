@@ -467,6 +467,12 @@
             "schema": { "default": "desc", "type": "string", "enum": ["asc", "desc"] }
           },
           {
+            "name": "number",
+            "required": false,
+            "in": "query",
+            "schema": { "maxLength": 32, "pattern": "^WO-\\d{4}-\\d{5,}$", "type": "string" }
+          },
+          {
             "name": "status",
             "required": false,
             "in": "query",
@@ -647,6 +653,12 @@
             "required": true,
             "in": "query",
             "schema": { "default": "desc", "type": "string", "enum": ["asc", "desc"] }
+          },
+          {
+            "name": "number",
+            "required": false,
+            "in": "query",
+            "schema": { "maxLength": 32, "pattern": "^WO-\\d{4}-\\d{5,}$", "type": "string" }
           },
           {
             "name": "status",
@@ -1442,6 +1454,12 @@
         "operationId": "DashboardController.summary",
         "parameters": [
           {
+            "name": "number",
+            "required": false,
+            "in": "query",
+            "schema": { "maxLength": 32, "pattern": "^WO-\\d{4}-\\d{5,}$", "type": "string" }
+          },
+          {
             "name": "status",
             "required": false,
             "in": "query",
@@ -1579,6 +1597,12 @@
       "get": {
         "operationId": "DashboardController.technicians",
         "parameters": [
+          {
+            "name": "number",
+            "required": false,
+            "in": "query",
+            "schema": { "maxLength": 32, "pattern": "^WO-\\d{4}-\\d{5,}$", "type": "string" }
+          },
           {
             "name": "status",
             "required": false,

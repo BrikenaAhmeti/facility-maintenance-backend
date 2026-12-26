@@ -119,6 +119,14 @@ export class WorkOrderPaginationDto {
 
 export class WorkOrderFiltersDto {
   @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
+  @Matches(/^WO-\d{4}-\d{5,}$/)
+  @MaxLength(32)
+  number?: string;
+
+  @IsOptional()
   @IsIn(workOrderStatuses)
   status?: WorkOrderStatus;
 

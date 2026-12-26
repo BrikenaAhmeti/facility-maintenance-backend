@@ -160,6 +160,7 @@ export function readWorkOrders(
   const where = and(
     workOrderScope(user, true),
     filters.mode !== 'all' ? eq(clientMode, filters.mode) : undefined,
+    filters.number ? eq(workOrders.number, filters.number) : undefined,
     status ? eq(workOrders.status, status) : undefined,
     priority ? eq(workOrders.priority, priority) : undefined,
     category ? eq(workOrders.category, category) : undefined,

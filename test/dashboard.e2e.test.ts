@@ -136,6 +136,7 @@ test(
     };
     await orderFixture({ createdAt: new Date('2026-03-28T22:59:59Z') });
     const first = await orderFixture({
+      number: 'WO-2026-00042',
       createdAt: new Date('2026-03-28T23:00:00Z'),
       status: 'assigned',
       priority: 'urgent',
@@ -208,6 +209,11 @@ test(
 
     const idsFor = async (filters: string, actor = platform) =>
       (await request<OrderPage>(actor, '/work-orders?' + filters)).data.map(({ id }) => id);
+    await context.test('filters by exact ticket number within the caller scope', async () => {
+      assert.deepEqual(await idsFor('number=wo-2026-00042', owner), [first.id]);
+      assert.deepEqual(await idsFor('number=WO-2026-00042', selfOwnerToken), []);
+      await request(owner, '/work-orders?number=WO-2026', 'GET', 400);
+    });
     const day = 'day=2026-03-29';
     assert.deepEqual(await idsFor(day), [last.id, first.id]);
     assert.deepEqual(await idsFor(day + '&mode=self'), [selfOrder.id]);
