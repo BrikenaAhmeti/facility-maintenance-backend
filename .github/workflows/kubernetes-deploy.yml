@@ -3,28 +3,61 @@ name: Local Kubernetes Deploy
 on:
   workflow_dispatch:
     inputs:
-      image_tag:
-        description: GHCR image tag
+      revision:
+        description: Full Maintenance commit SHA from a successful Backend CI run on main
         type: string
-        default: latest
-  push:
+  workflow_run:
+    workflows: [Backend CI]
+    types: [completed]
     branches:
       - main
 
 permissions:
+  actions: read
   contents: read
   packages: read
 
 jobs:
   deploy:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Verify the reviewed Maintenance revision
+        id: revision
+        env:
+          CANDIDATE: ${{ github.event.workflow_run.head_sha || inputs.revision || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]; then
+            printf 'Provide a full commit SHA.\n' >&2
+            exit 1
+          fi
+          curl --fail --silent --show-error --max-time 30 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/backend-ci.yml/runs?event=push&branch=main&status=success&head_sha=$CANDIDATE" | \
+            jq -e --arg sha "$CANDIDATE" \
+              'any(.workflow_runs[]; .head_sha == $sha and .head_branch == "main" and .event == "push" and .conclusion == "success")' > /dev/null
+          printf 'sha=%s\n' "$CANDIDATE" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1
         with:
+          ref: ${{ steps.revision.outputs.sha }}
           submodules: recursive
           persist-credentials: false
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
 
       - name: Install Kubernetes tools
         run: |
@@ -59,145 +92,45 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Deploy to Kind
+      - name: Prepare disposable secrets and TLS
         env:
-          IMAGE_TAG: ${{ inputs.image_tag || 'latest' }}
           JWT_PUBLIC_KEY: ${{ secrets.JWT_PUBLIC_KEY }}
           JWT_PRIVATE_KEY: ${{ secrets.JWT_PRIVATE_KEY }}
+        run: scripts/kind-test-env.sh "$RUNNER_TEMP/facility-kind"
+
+      - name: Load reviewed images and deploy to Kind
         run: |
           set -euo pipefail
-          : "${JWT_PUBLIC_KEY:?Set the JWT_PUBLIC_KEY repository secret}"
-          : "${JWT_PRIVATE_KEY:?Set the JWT_PRIVATE_KEY repository secret}"
-          umask 077
+          source "$RUNNER_TEMP/facility-kind/runtime.sh"
+          scripts/k8s-up.sh --reviewed
 
-          KUBE_POSTGRES_PASSWORD=$(openssl rand -hex 24)
-          KUBE_RABBITMQ_PASSWORD=$(openssl rand -hex 24)
-          GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)
-          S3_ACCESS_KEY_ID=$(openssl rand -hex 12)
-          S3_SECRET_ACCESS_KEY=$(openssl rand -hex 24)
-          export KUBE_POSTGRES_PASSWORD KUBE_RABBITMQ_PASSWORD GRAFANA_ADMIN_PASSWORD
-          export S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
-
-          certDir=infra/nginx/certs
-          mkdir -p "$certDir"
-          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
-            -subj /CN=domus.localhost -addext subjectAltName=DNS:domus.localhost \
-            -keyout "$certDir/domus.localhost-key.pem" -out "$certDir/domus.localhost.pem"
-
-          jwtPublicKey="${JWT_PUBLIC_KEY//$'\r'/}"
-          jwtPublicKey="${jwtPublicKey//$'\n'/\\n}"
-          jwtPrivateKey="${JWT_PRIVATE_KEY//$'\r'/}"
-          jwtPrivateKey="${jwtPrivateKey//$'\n'/\\n}"
-          for service in identity property maintenance notification; do
-            sed -e '/^JWT_PUBLIC_KEY=/d' -e '/^JWT_PRIVATE_KEY=/d' -e '/^CORS_ORIGIN=/d' \
-              -e "s|postgresql://postgres:postgres@|postgresql://postgres:$KUBE_POSTGRES_PASSWORD@|" \
-              "env/$service.env.example" > "env/$service.env"
-            printf 'CORS_ORIGIN=https://domus.localhost\nJWT_PUBLIC_KEY=%s\n' "$jwtPublicKey" \
-              >> "env/$service.env"
-          done
-          printf 'JWT_PRIVATE_KEY=%s\n' "$jwtPrivateKey" >> env/identity.env
-
-          scripts/k8s-up.sh "$IMAGE_TAG"
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: hashFiles('backend/identity/migrations/*.sql') != ''
-        with:
-          node-version-file: backend/identity/.nvmrc
-          cache: npm
-          cache-dependency-path: backend/identity/package-lock.json
-
-      - name: Seed the Identity database
-        if: hashFiles('backend/identity/migrations/*.sql') != ''
-        working-directory: backend/identity
-        env:
-          SEED_PASSWORD: ${{ secrets.SMOKE_ADMIN_PASSWORD }}
+      - name: Seed, replay and verify the four APIs
         run: |
           set -euo pipefail
-          forwardLog=$(mktemp)
-          kubectl --context kind-domus --namespace domus port-forward --address 127.0.0.1 \
-            service/postgres 15432:5432 > "$forwardLog" 2>&1 &
-          forwardPid=$!
-          trap 'kill "$forwardPid" 2>/dev/null || true; rm -f "$forwardLog"' EXIT
+          source "$RUNNER_TEMP/facility-kind/runtime.sh"
+          scripts/kind-test-verify.sh
 
-          for _ in {1..30}; do
-            if grep -q 'Forwarding from 127.0.0.1:15432' "$forwardLog"; then
-              break
-            fi
-            if ! kill -0 "$forwardPid" 2>/dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          if ! grep -q 'Forwarding from 127.0.0.1:15432' "$forwardLog"; then
-            cat "$forwardLog" >&2
-            exit 1
-          fi
-
-          DATABASE_URL=$(sed -n 's|^DATABASE_URL=\(.*\)@postgres:5432/|\1@127.0.0.1:15432/|p' \
-            ../../env/identity.env)
-          export DATABASE_URL
-          npm ci
-          npm run migrate
-          npm run seed
-
-      - name: Check service health
-        run: |
-          set -euo pipefail
-          kubectl --context kind-domus --namespace domus exec -i deployment/maintenance -- node <<'JS'
-          const services = { identity: 3001, property: 3002, maintenance: 3000, notification: 3003 };
-          async function checkHealth() {
-            for (const [service, port] of Object.entries(services)) {
-              const response = await fetch(`http://${service}:${port}/health`, {
-                signal: AbortSignal.timeout(10_000),
-              });
-              if (!response.ok || (await response.json()).status !== 'ok') {
-                throw new Error(`${service} health check failed (HTTP ${response.status})`);
-              }
-              console.log(`${service} /health OK`);
-            }
-          }
-          checkHealth().catch((error) => {
-            console.error(error.message);
-            process.exitCode = 1;
-          });
-          JS
-
-      - name: Check Gateway and admin login
-        env:
-          SMOKE_ADMIN_EMAIL: ${{ secrets.SMOKE_ADMIN_EMAIL }}
-          SMOKE_ADMIN_PASSWORD: ${{ secrets.SMOKE_ADMIN_PASSWORD }}
-        run: |
-          set -euo pipefail
-          curlArgs=(--silent --show-error --max-time 15 --noproxy domus.localhost
-            --resolve domus.localhost:443:127.0.0.1 --cacert infra/nginx/certs/domus.localhost.pem)
-          curl "${curlArgs[@]}" --fail --retry 5 --retry-connrefused --output /dev/null \
-            https://domus.localhost/
-
-          : "${SMOKE_ADMIN_EMAIL:?Set the SMOKE_ADMIN_EMAIL repository secret}"
-          : "${SMOKE_ADMIN_PASSWORD:?Set the SMOKE_ADMIN_PASSWORD repository secret}"
-          loginStatus=$(jq -cn '{email: env.SMOKE_ADMIN_EMAIL, password: env.SMOKE_ADMIN_PASSWORD, client: "web"}' | \
-            curl "${curlArgs[@]}" --json @- --output /dev/null --write-out '%{http_code}' \
-              https://domus.localhost/api/v1/auth/login)
-          if [[ "$loginStatus" != 2[0-9][0-9] ]]; then
-            printf 'Admin login returned HTTP %s. Check the Identity login endpoint and admin seed.\n' \
-              "$loginStatus" >&2
-            exit 1
-          fi
-          printf 'Admin login returned HTTP %s.\n' "$loginStatus"
-
-      - name: Print pod logs and events
+      - name: Collect safe failure diagnostics
         if: failure()
         run: |
-          kubectl --context kind-domus get pods --all-namespaces -o wide || true
-          kubectl --context kind-domus get events --all-namespaces --sort-by=.lastTimestamp || true
-          for namespace in domus traefik; do
-            pods=$(kubectl --context kind-domus --namespace "$namespace" get pods -o name) || continue
-            while IFS= read -r pod; do
-              if [[ -n "$pod" ]]; then
-                kubectl --context kind-domus --namespace "$namespace" logs "$pod" \
-                  --all-containers --prefix --tail=150 || true
-                kubectl --context kind-domus --namespace "$namespace" logs "$pod" \
-                  --all-containers --prefix --tail=150 --previous 2>/dev/null || true
-              fi
-            done <<< "$pods"
-          done
+          if [[ -r "$RUNNER_TEMP/facility-kind/runtime.sh" ]]; then
+            source "$RUNNER_TEMP/facility-kind/runtime.sh"
+            scripts/kind-diagnostics.sh
+          fi
+
+      - name: Save the redacted API report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: api-contract-report
+          path: ${{ runner.temp }}/facility-kind/reports/cluster.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Remove the disposable cluster
+        if: always()
+        run: |
+          if [[ -r "$RUNNER_TEMP/facility-kind/runtime.sh" ]]; then
+            source "$RUNNER_TEMP/facility-kind/runtime.sh"
+            scripts/k8s-down.sh
+          fi

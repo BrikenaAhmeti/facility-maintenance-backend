@@ -1,0 +1,62 @@
+{
+  "runId": "e3e849001268-a",
+  "finishedAt": "2026-12-26T12:25:47.224Z",
+  "workload": {
+    "vus": 2,
+    "iterationsPerVu": 20,
+    "pauseSeconds": 1,
+    "setupLogins": 1
+  },
+  "elapsedSeconds": 20.571,
+  "total": {
+    "samples": 201,
+    "failures": 0,
+    "requestsPerSecond": 9.771,
+    "p50Ms": 4.575,
+    "p95Ms": 9.522
+  },
+  "endpoints": {
+    "login": {
+      "samples": 1,
+      "failures": 0,
+      "requestsPerSecond": 0.049,
+      "p50Ms": 32.217,
+      "p95Ms": 32.217
+    },
+    "catalog": {
+      "samples": 40,
+      "failures": 0,
+      "requestsPerSecond": 1.944,
+      "p50Ms": 3.48,
+      "p95Ms": 11.024
+    },
+    "layout": {
+      "samples": 40,
+      "failures": 0,
+      "requestsPerSecond": 1.944,
+      "p50Ms": 3.719,
+      "p95Ms": 5.839
+    },
+    "workOrders": {
+      "samples": 40,
+      "failures": 0,
+      "requestsPerSecond": 1.944,
+      "p50Ms": 7.611,
+      "p95Ms": 10.128
+    },
+    "dashboardCold": {
+      "samples": 40,
+      "failures": 0,
+      "requestsPerSecond": 1.944,
+      "p50Ms": 4.931,
+      "p95Ms": 8.481
+    },
+    "dashboardWarm": {
+      "samples": 40,
+      "failures": 0,
+      "requestsPerSecond": 1.944,
+      "p50Ms": 2.062,
+      "p95Ms": 3.561
+    }
+  }
+}

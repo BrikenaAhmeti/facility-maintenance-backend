@@ -100,6 +100,9 @@ The script prints service logs when a check fails and removes its containers and
 Run `npm run test:api` against an isolated local or cluster stack. The runner checks all four
 services and writes redacted results to `tests/reports`. See the [HTTP runner setup](tests/api/README.md).
 
+The [k6 run](tests/k6/README.md) measures the five main API flows and checks caching and monitoring
+against a disposable Kind cluster.
+
 ## Kubernetes
 
 If you set `KUBE_POSTGRES_PASSWORD`, use the same password in the service database URLs.
@@ -300,15 +303,7 @@ stay out of audit records. Set `DEMO_SERVED_BY=true` in demos to return the pod 
 
 ## GitHub Actions
 
-**Local Kubernetes Deploy** runs on pushes to `main` and can be started manually with a GHCR tag.
-It defaults to `latest`. The selected tag must exist for all five Facility Maintenance images.
-The workflow creates a fresh Kind cluster on the runner, loads the published images, and checks
-service health and admin login through the Gateway.
-
-Set the `JWT_PUBLIC_KEY` and `JWT_PRIVATE_KEY` Actions secrets to the matching RSA PEMs. Set
-`SMOKE_ADMIN_EMAIL` to `admin@facility.test` and set `SMOKE_ADMIN_PASSWORD` to the seed password.
-The runner applies the pinned Identity submodule's migrations and uses `SMOKE_ADMIN_PASSWORD`
-as `SEED_PASSWORD` before it checks `/api/v1/auth/login`.
-
-For private submodules, set `SUBMODULES_TOKEN` to a token with read access to their repositories.
-For private GHCR packages, grant this repository read access under each package's Actions settings.
+Backend CI gates the Maintenance image on lint, type checking, unit tests, service-backed tests,
+and build. **Local Kubernetes Deploy** uses a successful main revision and the four Git submodule
+commits reviewed with it. It verifies their versioned images and runs the four-API smoke suite in
+a fresh Kind cluster. See [delivery verification and rollback](docs/delivery.md).

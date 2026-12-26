@@ -332,16 +332,16 @@ export class HttpRunner {
       blockers,
       cases: this.results,
     };
-    const directory = resolve(__dirname, '../../../../tests/reports');
+    const directory = process.env.API_TEST_REPORT_DIR
+      ? resolve(process.env.API_TEST_REPORT_DIR)
+      : resolve(__dirname, '../../../../tests/reports');
     const path = join(directory, `${target}.json`);
     const pending = `${path}.${randomUUID()}.tmp`;
     await mkdir(directory, { recursive: true });
     await writeFile(pending, `${JSON.stringify(report, null, 2)}\n`);
     await rename(pending, path);
     for (const blocker of blockers) console.error(blocker);
-    console.log(
-      `${totals.pass} passed, ${totals.fail} failed, ${totals.skipped} skipped. tests/reports/${target}.json`,
-    );
+    console.log(`${totals.pass} passed, ${totals.fail} failed, ${totals.skipped} skipped. ${path}`);
     if (totals.fail || blockers.length) process.exitCode = 1;
   }
 }

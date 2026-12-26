@@ -1,11 +1,11 @@
 {
   "target": "cluster",
-  "startedAt": "2026-12-26T00:30:18.286Z",
+  "startedAt": "2026-12-26T12:25:24.075Z",
   "commits": {
-    "runner": "6a6144a85e718493fdb555fd7b3452679a968b68",
+    "runner": "b1ab34eb48df4337d6990f0dc59f770855a33579",
     "identity": "7e136c3fa42381762eccca996d4da972bf9e1813",
     "property": "84f88316bcc960718f1f2d0e9ae2ecc3f17b0371",
-    "maintenance": "6a6144a85e718493fdb555fd7b3452679a968b68",
+    "maintenance": "b1ab34eb48df4337d6990f0dc59f770855a33579",
     "notifications": "5bc199bcd37911896db6183f834cdf67cb479f88"
   },
   "totals": {
@@ -14,11 +14,11 @@
     "skipped": 0
   },
   "inputs": {
-    "headers": 150,
+    "headers": 156,
     "pathParams": 17,
-    "queryParams": 5,
+    "queryParams": 9,
     "bodyFields": 64,
-    "requests": 43
+    "requests": 45
   },
   "blockers": [],
   "cases": [
@@ -974,8 +974,11 @@
         "queryParams": 2,
         "bodyFields": 0
       },
-      "attempts": 1,
-      "retryStatuses": [],
+      "attempts": 3,
+      "retryStatuses": [
+        200,
+        200
+      ],
       "expected": {
         "status": 200,
         "shape": "paginated inbox",

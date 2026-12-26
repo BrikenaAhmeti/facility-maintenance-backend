@@ -12,7 +12,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "tsc --outDir dist/unit && node --test \"dist/unit/src/**/*.test.js\"",
-    "test:e2e": "tsc --outDir dist/e2e && node --test \"dist/e2e/test/**/*.test.js\"",
+    "test:e2e": "tsc --outDir dist/e2e && node --test --test-concurrency=1 \"dist/e2e/test/**/*.test.js\"",
     "test:api": "tsc --project tests/api && node dist/api/tests/api/run.js",
     "generate": "node scripts/drizzle.mjs generate",
     "migrate": "node scripts/drizzle.mjs migrate",

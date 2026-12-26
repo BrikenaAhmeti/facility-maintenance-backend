@@ -4,14 +4,15 @@ set -euo pipefail
 repoDir="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$repoDir"
 
-imageTag="${1-local}"
-if (( $# > 1 )) || [[ ! "$imageTag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; then
-  printf 'Usage: %s [image-tag]\n' "$0" >&2
+mode="${1-}"
+if (( $# > 1 )) || [[ -n "$mode" && "$mode" != --reviewed && "$mode" != --reviewed-local ]]; then
+  printf 'Usage: %s [--reviewed|--reviewed-local]\n' "$0" >&2
   exit 1
 fi
 
 export KIND_EXPERIMENTAL_PROVIDER=docker
-export KUBE_CONTEXT=kind-domus
+clusterName="${KIND_CLUSTER_NAME:-domus}"
+export KUBE_CONTEXT="kind-$clusterName"
 export KUBE_POSTGRES_PASSWORD="${KUBE_POSTGRES_PASSWORD:-postgres}"
 export KUBE_RABBITMQ_PASSWORD="${KUBE_RABBITMQ_PASSWORD:-facility}"
 export KUBE_TLS_CERT_FILE="${KUBE_TLS_CERT_FILE:-$repoDir/infra/nginx/certs/domus.localhost.pem}"
@@ -40,7 +41,7 @@ images=(
   ghcr.io/brikenaahmeti/facility-maintenance-frontend
 )
 buildContexts=(. backend/identity backend/property backend/notification frontend)
-if (( $# == 0 )); then
+if [[ -z "$mode" ]]; then
   for buildContext in "${buildContexts[@]}"; do
     if [[ ! -f "$buildContext/Dockerfile" ]]; then
       printf 'Missing %s/Dockerfile. Initialize the submodules.\n' "$buildContext" >&2
@@ -49,23 +50,45 @@ if (( $# == 0 )); then
   done
 fi
 
-clusters=$(kind get clusters)
-if grep -Fxq domus <<< "$clusters"; then
-  kind export kubeconfig --name domus
-else
-  kind create cluster --config infra/kind.yaml --wait 5m
-fi
-
-scripts/kubernetes-gateway.sh
-scripts/kubernetes-bootstrap.sh "${bootstrapArgs[@]}"
-
 taggedImages=()
+imageTags=()
 for index in "${!images[@]}"; do
+  buildContext="${buildContexts[$index]}"
+  imageTag=local
+  if [[ -n "$mode" ]]; then
+    imageTag=$(git rev-parse HEAD)
+    if [[ "$buildContext" != . ]]; then
+      imageTag=$(git rev-parse "HEAD:$buildContext")
+      if [[ "$(git -C "$buildContext" rev-parse HEAD)" != "$imageTag" ]]; then
+        printf 'Checkout does not match the reviewed pin for %s\n' "$buildContext" >&2
+        exit 1
+      fi
+    fi
+  fi
   image="${images[$index]}:$imageTag"
   taggedImages+=("$image")
-  if (( $# != 0 )); then
-    docker pull "$image"
-  elif [[ "${buildContexts[$index]}" == frontend ]]; then
+  imageTags+=("$imageTag")
+  if [[ -n "$mode" ]]; then
+    if [[ "$mode" == --reviewed ]]; then
+      docker pull "$image"
+    fi
+    revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+    source=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$image" | tr '[:upper:]' '[:lower:]')
+    if [[ "$revision" != "$imageTag" || "$source" != "https://github.com/${images[$index]#ghcr.io/}" ]]; then
+      printf 'OCI source or revision does not match the reviewed commit for %s\n' "${images[$index]}" >&2
+      exit 1
+    fi
+    if [[ "$mode" == --reviewed ]]; then
+      digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | awk -F@ -v name="${images[$index]}" '$1 == name && $2 ~ /^sha256:[0-9a-f]+$/ && length($2) == 71 { print $2; exit }')
+      if [[ -z "$digest" ]]; then
+        printf 'Registry digest missing for %s\n' "$image" >&2
+        exit 1
+      fi
+    else
+      digest=$(docker image inspect --format '{{.Id}}' "$image")
+    fi
+    printf 'Verified %s (%s)\n' "$image" "$digest"
+  elif [[ "$buildContext" == frontend ]]; then
     docker build --tag "$image" \
       --build-arg "VITE_IDENTITY_URL=${VITE_IDENTITY_URL:-/api/v1}" \
       --build-arg "VITE_PROPERTY_URL=${VITE_PROPERTY_URL:-/api/property}" \
@@ -73,10 +96,20 @@ for index in "${!images[@]}"; do
       --build-arg "VITE_NOTIFICATIONS_URL=${VITE_NOTIFICATIONS_URL:-/api/notifications}" \
       frontend
   else
-    docker build --tag "$image" "${buildContexts[$index]}"
+    docker build --tag "$image" "$buildContext"
   fi
 done
-kind load docker-image --name domus "${taggedImages[@]}"
+
+clusters=$(kind get clusters)
+if grep -Fxq "$clusterName" <<< "$clusters"; then
+  kind export kubeconfig --name "$clusterName"
+else
+  kind create cluster --name "$clusterName" --config infra/kind.yaml --wait 5m
+fi
+
+scripts/kubernetes-gateway.sh
+scripts/kubernetes-bootstrap.sh "${bootstrapArgs[@]}"
+kind load docker-image --name "$clusterName" "${taggedImages[@]}"
 
 overlayDir=$(mktemp -d)
 trap 'rm -rf -- "$overlayDir"' EXIT
@@ -89,9 +122,38 @@ resources:
   - infra
 images:
 YAML
-  for image in "${images[@]}"; do
-    printf "  - name: %s\n    newTag: '%s'\n" "$image" "$imageTag"
+  for index in "${!images[@]}"; do
+    printf "  - name: %s\n    newTag: '%s'\n" "${images[$index]}" "${imageTags[$index]}"
   done
+  if [[ -n "$mode" ]]; then
+    cat <<'YAML'
+patches:
+  - target:
+      kind: Deployment
+      name: (identity|property|maintenance|notification|frontend)
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+  - target:
+      kind: Deployment
+      name: identity
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/initContainers/0/imagePullPolicy
+        value: Never
+  - target:
+      kind: Deployment
+      name: maintenance
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/initContainers/0/imagePullPolicy
+        value: Never
+      - op: replace
+        path: /spec/template/spec/initContainers/1/imagePullPolicy
+        value: Never
+YAML
+  fi
 } > "$overlayDir/kustomization.yaml"
 
 kubectlArgs=(--context "$KUBE_CONTEXT" --namespace domus)

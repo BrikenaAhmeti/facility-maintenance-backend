@@ -49,3 +49,5 @@ Each run replaces `tests/reports/local.json` or `tests/reports/cluster.json`. Th
 request field counts, route templates, expected and actual results, retry statuses, and pass, fail
 and skipped totals. It records no request values or response payloads. A contract mismatch or
 missing run configuration exits nonzero. Cases that need an unavailable fixture are marked skipped.
+
+Set `API_TEST_REPORT_DIR` to save the current run in a separate directory.

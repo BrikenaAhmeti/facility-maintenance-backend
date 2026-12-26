@@ -62,14 +62,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      - run: npm run typecheck
+      - run: npm exec -- tsc --project tests/api --noEmit
       - run: npm test
       - name: End-to-end tests
         run: npm run test:e2e
         env:
           E2E_USE_SERVICES: 'true'
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:${{ job.services.database.ports[5432] }}/maintenance
-          REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}
-          RABBITMQ_URL: amqp://maintenance:ci@127.0.0.1:${{ job.services.rabbitmq.ports[5672] }}
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:${{ job.services.database.ports['5432'] }}/maintenance
+          REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}
+          RABBITMQ_URL: amqp://maintenance:ci@127.0.0.1:${{ job.services.rabbitmq.ports['5672'] }}
       - run: npm run build
 
   publish:

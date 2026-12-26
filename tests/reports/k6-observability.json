@@ -1,0 +1,114 @@
+{
+  "verifiedAt": "2026-12-26T12:27:40.587Z",
+  "cache": {
+    "transition": "reported to cancelled",
+    "openBefore": 1,
+    "openAfter": 0,
+    "revisionBefore": 21,
+    "revisionAfter": 22
+  },
+  "service": {
+    "service": "maintenance:3000",
+    "requests": 24,
+    "ready": [
+      "maintenance-56f84f7f77-7nn7k",
+      "maintenance-56f84f7f77-npgdp"
+    ],
+    "counts": {
+      "maintenance-56f84f7f77-7nn7k": 7,
+      "maintenance-56f84f7f77-npgdp": 17
+    }
+  },
+  "logs": [
+    {
+      "correlationId": "k6-e3e849001268-a-0-cold",
+      "method": "GET",
+      "route": "/api/v1/dashboard/summary",
+      "statusCode": 200,
+      "durationMs": 16.068083000005572
+    },
+    {
+      "correlationId": "k6-e3e849001268-b-0-cold",
+      "method": "GET",
+      "route": "/api/v1/dashboard/summary",
+      "statusCode": 200,
+      "durationMs": 4.876917000001413
+    }
+  ],
+  "retry": {
+    "eventId": "1b2ca6ff-83d8-41ba-bacd-fc2c6fd7dc83",
+    "queue": "events.k6-1b2ca6ff",
+    "attempts": 2,
+    "retries": 1,
+    "redelivered": [
+      false,
+      true
+    ],
+    "processed": true
+  },
+  "prometheus": {
+    "requestQuery": "sum by (pod) (http_requests_total{job=\"maintenance\",status_code=\"200\",route=\"/api/v1/dashboard/summary\"})",
+    "requests": [
+      {
+        "labels": {
+          "pod": "maintenance-56f84f7f77-npgdp"
+        },
+        "value": 80
+      },
+      {
+        "labels": {
+          "pod": "maintenance-56f84f7f77-7nn7k"
+        },
+        "value": 80
+      }
+    ],
+    "redis": [
+      {
+        "labels": {
+          "__name__": "redis_connected_clients",
+          "instance": "redis-exporter:9121",
+          "job": "redis"
+        },
+        "value": 13
+      }
+    ],
+    "rabbitmq": [
+      {
+        "labels": {
+          "__name__": "rabbitmq_detailed_queue_messages",
+          "instance": "rabbitmq:15692",
+          "job": "rabbitmq-queues",
+          "queue": "events.maintenance",
+          "vhost": "/"
+        },
+        "value": 0
+      }
+    ]
+  },
+  "grafana": {
+    "uid": "facility-maintenance",
+    "title": "Facility Maintenance Monitoring",
+    "panels": [
+      "Requests per second",
+      "p95 request latency",
+      "5xx error rate",
+      "RabbitMQ queue depth",
+      "Redis memory",
+      "Redis connected clients"
+    ],
+    "requests": [
+      {
+        "labels": {
+          "pod": "maintenance-56f84f7f77-npgdp"
+        },
+        "value": 80
+      },
+      {
+        "labels": {
+          "pod": "maintenance-56f84f7f77-7nn7k"
+        },
+        "value": 80
+      }
+    ]
+  }
+}
