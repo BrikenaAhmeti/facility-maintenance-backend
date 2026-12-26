@@ -192,10 +192,8 @@ export class HttpRunner {
       return;
     }
 
-    const url = new URL(
-      route.slice(1).replace(':id', () => encodeURIComponent(input.id ?? '')),
-      base,
-    );
+    const requestPath = route.replace(':id', () => encodeURIComponent(input.id ?? ''));
+    const url = new URL(requestPath.slice(1), base);
     url.search = new URLSearchParams(input.query).toString();
     const correlationId = randomUUID();
     const headers = new Headers({
@@ -276,7 +274,7 @@ export class HttpRunner {
         status >= 400 &&
         (actual.errorCode !== errorCode ||
           !isObject(value) ||
-          value.path !== url.pathname ||
+          value.path !== `/api/v1${requestPath}` ||
           value.correlationId !== correlationId ||
           response.headers.get('x-correlation-id') !== correlationId)
       ) {

@@ -20,6 +20,20 @@ spec:
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
+      initContainers:
+        - name: migrate
+          image: ghcr.io/brikenaahmeti/facility-maintenance-backend-identity:local
+          imagePullPolicy: IfNotPresent
+          command: [node, /app/migrate.mjs]
+          envFrom:
+            - secretRef:
+                name: identity-env
+          volumeMounts:
+            - name: runtime-init
+              mountPath: /app/migrate.mjs
+              subPath: migrate.mjs
+            - name: migrations
+              mountPath: /migration-files
       containers:
         - name: identity
           image: ghcr.io/brikenaahmeti/facility-maintenance-backend-identity:local
@@ -27,6 +41,8 @@ spec:
           envFrom:
             - secretRef:
                 name: identity-env
+            - configMapRef:
+                name: gateway-origin
           env:
             - name: TRUST_PROXY
               value: 10.244.0.0/16
@@ -57,6 +73,13 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
+      volumes:
+        - name: runtime-init
+          configMap:
+            name: runtime-init
+        - name: migrations
+          configMap:
+            name: identity-migrations
 ---
 apiVersion: v1
 kind: Service

@@ -17,7 +17,7 @@ providers:
   kubernetesGateway:
     enabled: true
     gatewayClass: domus-local
-    namespaces: [domus]
+    namespaces: [domus, traefik]
   kubernetesCRD:
     enabled: true
     namespaces: [domus]

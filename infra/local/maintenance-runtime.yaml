@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: maintenance
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: migrate
+          image: ghcr.io/brikenaahmeti/facility-maintenance-backend:local
+          imagePullPolicy: IfNotPresent
+          command: [node, /app/migrate.mjs]
+          envFrom:
+            - secretRef:
+                name: maintenance-env
+          volumeMounts:
+            - name: runtime-init
+              mountPath: /app/migrate.mjs
+              subPath: migrate.mjs
+            - name: migrations
+              mountPath: /migration-files
+        - name: storage-init
+          image: ghcr.io/brikenaahmeti/facility-maintenance-backend:local
+          imagePullPolicy: IfNotPresent
+          command: [node, /app/storage-init.mjs]
+          envFrom:
+            - configMapRef:
+                name: storage-settings
+            - secretRef:
+                name: storage-credentials
+          volumeMounts:
+            - name: runtime-init
+              mountPath: /app/storage-init.mjs
+              subPath: storage-init.mjs
+      containers:
+        - name: maintenance
+          envFrom:
+            - secretRef:
+                name: maintenance-env
+            - configMapRef:
+                name: gateway-origin
+            - configMapRef:
+                name: storage-settings
+            - secretRef:
+                name: storage-credentials
+      volumes:
+        - name: runtime-init
+          configMap:
+            name: runtime-init
+        - name: migrations
+          configMap:
+            name: maintenance-migrations

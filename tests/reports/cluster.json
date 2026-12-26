@@ -1,925 +1,1091 @@
 {
   "target": "cluster",
-  "startedAt": "2026-12-26T00:15:01.422Z",
+  "startedAt": "2026-12-26T00:30:18.286Z",
   "commits": {
-    "runner": "d11859c9fd076bee6f477c1c04b3bf0eff960277",
-    "identity": null,
-    "property": null,
-    "maintenance": null,
-    "notifications": null
+    "runner": "6a6144a85e718493fdb555fd7b3452679a968b68",
+    "identity": "7e136c3fa42381762eccca996d4da972bf9e1813",
+    "property": "84f88316bcc960718f1f2d0e9ae2ecc3f17b0371",
+    "maintenance": "6a6144a85e718493fdb555fd7b3452679a968b68",
+    "notifications": "5bc199bcd37911896db6183f834cdf67cb479f88"
   },
   "totals": {
-    "pass": 0,
+    "pass": 41,
     "fail": 0,
-    "skipped": 41
+    "skipped": 0
   },
   "inputs": {
-    "headers": 0,
-    "pathParams": 0,
-    "queryParams": 0,
-    "bodyFields": 0,
-    "requests": 0
+    "headers": 150,
+    "pathParams": 17,
+    "queryParams": 5,
+    "bodyFields": 64,
+    "requests": 43
   },
-  "blockers": [
-    "API_TEST_CLUSTER_IDENTITY_URL is missing or invalid",
-    "API_TEST_CLUSTER_PROPERTY_URL is missing or invalid",
-    "API_TEST_CLUSTER_MAINTENANCE_URL is missing or invalid",
-    "API_TEST_CLUSTER_NOTIFICATIONS_URL is missing or invalid"
-  ],
+  "blockers": [],
   "cases": [
     {
       "name": "Identity rejects a missing access token",
       "service": "identity",
       "method": "GET",
       "route": "/users/me",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 2,
         "pathParams": 0,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 401,
         "shape": "API error",
         "errorCode": null
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 401,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 7,
+        "errorCode": null
+      }
     },
     {
       "name": "Log in the fixture client admin",
       "service": "identity",
       "method": "POST",
       "route": "/auth/login",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 3,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 3
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "mobile session tokens"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 2
+      }
     },
     {
       "name": "Read the fixture client admin profile",
       "service": "identity",
       "method": "GET",
       "route": "/users/me",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 3,
         "pathParams": 0,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "current user profile",
         "assertion": "The profile belongs to the expected active self-managed account"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 12
+      }
     },
     {
       "name": "Log in the fixture technician",
       "service": "identity",
       "method": "POST",
       "route": "/auth/login",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 3,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 3
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "mobile session tokens"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 2
+      }
     },
     {
       "name": "Read the fixture technician profile",
       "service": "identity",
       "method": "GET",
       "route": "/users/me",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 3,
         "pathParams": 0,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "current user profile",
         "assertion": "The profile belongs to the expected active self-managed account"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 12
+      }
     },
     {
       "name": "Set the fixture technician city and electrical skill",
       "service": "identity",
       "method": "PATCH",
       "route": "/users/:id",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 4,
+        "pathParams": 1,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 2
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "team member",
         "assertion": "Identity saved the city and skill for the fixture technician"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 15
+      }
     },
     {
       "name": "Read the projected fixture technician rota",
       "service": "maintenance",
       "method": "GET",
       "route": "/schedules",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 3,
         "pathParams": 0,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
-      "retryStatuses": [],
+      "attempts": 3,
+      "retryStatuses": [
+        200,
+        200
+      ],
       "expected": {
         "status": 200,
         "shape": "weekly rota",
         "assertion": "Maintenance projects the fixture technician city and skill"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 8
+      }
     },
     {
       "name": "Create an all-day fixture shift",
       "service": "maintenance",
       "method": "POST",
       "route": "/schedules/shifts",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 4,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 5
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 204,
         "shape": "empty body"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 204,
+        "bodyKind": "empty",
+        "problems": []
+      }
     },
     {
       "name": "Property rejects an unknown create field",
       "service": "property",
       "method": "POST",
       "route": "/nodes",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 4,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 3
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 400,
         "shape": "API error",
         "errorCode": null
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 400,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 7,
+        "errorCode": null
+      }
     },
     {
       "name": "Property rejects a technician creating a node",
       "service": "property",
       "method": "POST",
       "route": "/nodes",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 4,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 2
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 403,
         "shape": "API error",
         "errorCode": null
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 403,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 7,
+        "errorCode": null
+      }
     },
     {
       "name": "Read the fixture client layout",
       "service": "property",
       "method": "GET",
       "route": "/nodes",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 3,
         "pathParams": 0,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "layout tree",
         "assertion": "Only nodes from the fixture client are returned"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "array",
+        "problems": [],
+        "itemCount": 0
+      }
     },
     {
       "name": "Create the paid fixture location",
       "service": "property",
       "method": "POST",
       "route": "/nodes",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 4,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 4
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 201,
         "shape": "layout node",
         "assertion": "The root binds to a paid site in the fixture client"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 201,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 13
+      }
     },
     {
       "name": "Create a disposable layout node",
       "service": "property",
       "method": "POST",
       "route": "/nodes",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 4,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 4
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 201,
         "shape": "layout node",
         "assertion": "The new area belongs to the paid root and preserves requested coverage"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 201,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 13
+      }
     },
     {
       "name": "Read the node and its path",
       "service": "property",
       "method": "GET",
       "route": "/nodes/:id",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 3,
+        "pathParams": 1,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "layout node with path",
         "assertion": "The path connects the paid root to the new node"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 16
+      }
     },
     {
       "name": "Property rejects a duplicate sibling name",
       "service": "property",
       "method": "POST",
       "route": "/nodes",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 4,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 3
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 409,
         "shape": "API error",
         "errorCode": "NODE_NAME_IN_USE"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 409,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 8,
+        "errorCode": "NODE_NAME_IN_USE"
+      }
     },
     {
       "name": "Rename the node",
       "service": "property",
       "method": "PATCH",
       "route": "/nodes/:id",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 4,
+        "pathParams": 1,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 1
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "layout node",
         "assertion": "The same node has the new name"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 13
+      }
     },
     {
       "name": "Archive the node",
       "service": "property",
       "method": "DELETE",
       "route": "/nodes/:id",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 3,
+        "pathParams": 1,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 204,
         "shape": "empty body"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 204,
+        "bodyKind": "empty",
+        "problems": []
+      }
     },
     {
       "name": "The archived node no longer resolves",
       "service": "property",
       "method": "GET",
       "route": "/nodes/:id",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 3,
+        "pathParams": 1,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 404,
         "shape": "API error",
         "errorCode": null
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 404,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 7,
+        "errorCode": null
+      }
     },
     {
       "name": "Read the electrical item catalog",
       "service": "property",
       "method": "GET",
       "route": "/catalog/item-types",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 3,
         "pathParams": 0,
-        "queryParams": 0,
+        "queryParams": 1,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "item type list",
         "assertion": "The catalog contains a seeded global electrical type"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "array",
+        "problems": [],
+        "itemCount": 4
+      }
     },
     {
       "name": "Create the covered area",
       "service": "property",
       "method": "POST",
       "route": "/nodes",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 4,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 4
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 201,
         "shape": "layout node",
         "assertion": "The new area belongs to the paid root and preserves requested coverage"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 201,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 13
+      }
     },
     {
       "name": "Create the covered asset",
       "service": "property",
       "method": "POST",
       "route": "/nodes/:id/items",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 4,
+        "pathParams": 1,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 2
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 201,
         "shape": "item list",
         "assertion": "Exactly one fixture asset belongs to the requested area and type"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 201,
+        "bodyKind": "array",
+        "problems": [],
+        "itemCount": 1
+      }
     },
     {
       "name": "Create the uncovered area",
       "service": "property",
       "method": "POST",
       "route": "/nodes",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 4,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 4
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 201,
         "shape": "layout node",
         "assertion": "The new area belongs to the paid root and preserves requested coverage"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 201,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 13
+      }
     },
     {
       "name": "Create the uncovered asset",
       "service": "property",
       "method": "POST",
       "route": "/nodes/:id/items",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 4,
+        "pathParams": 1,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 2
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 201,
         "shape": "item list",
         "assertion": "Exactly one fixture asset belongs to the requested area and type"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 201,
+        "bodyKind": "array",
+        "problems": [],
+        "itemCount": 1
+      }
     },
     {
       "name": "Read a missing work order",
       "service": "maintenance",
       "method": "GET",
       "route": "/work-orders/:id",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 3,
+        "pathParams": 1,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 404,
         "shape": "API error",
         "errorCode": "WORK_ORDER_NOT_FOUND"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 404,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 8,
+        "errorCode": "WORK_ORDER_NOT_FOUND"
+      }
     },
     {
       "name": "Reject a report for an uncovered asset",
       "service": "maintenance",
       "method": "POST",
       "route": "/work-orders",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 5,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 4
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 422,
         "shape": "API error",
         "errorCode": "ITEM_NOT_COVERED"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 422,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 8,
+        "errorCode": "ITEM_NOT_COVERED"
+      }
     },
     {
       "name": "Report a covered asset",
       "service": "maintenance",
       "method": "POST",
       "route": "/work-orders",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 5,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 4
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 201,
         "shape": "work order",
         "assertion": "The reported order matches the asset, reporter, location and self-managed team"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 201,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 18
+      }
     },
     {
       "name": "Replay the same idempotent report",
       "service": "maintenance",
       "method": "POST",
       "route": "/work-orders",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 5,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 4
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 201,
         "shape": "work order",
         "assertion": "The original work order and response are returned unchanged"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 201,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 18
+      }
     },
     {
       "name": "The duplicate report leaves one creation history entry",
       "service": "maintenance",
       "method": "GET",
       "route": "/work-orders/:id",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 3,
+        "pathParams": 1,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "work order details",
         "assertion": "The reported order has one creation history entry"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 22
+      }
     },
     {
       "name": "Assign the eligible technician",
       "service": "maintenance",
       "method": "PATCH",
       "route": "/work-orders/:id/assignment",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 4,
+        "pathParams": 1,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 1
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "work order",
         "assertion": "The order is assigned to the fixture technician"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 18
+      }
     },
     {
       "name": "Acknowledge the assignment",
       "service": "maintenance",
       "method": "POST",
       "route": "/work-orders/:id/acknowledge",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 3,
+        "pathParams": 1,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "work order",
         "assertion": "Acknowledgement records its time and preserves assignment"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 18
+      }
     },
     {
       "name": "Reject finishing an assigned work order before it starts",
       "service": "maintenance",
       "method": "PATCH",
       "route": "/work-orders/:id/status",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 4,
+        "pathParams": 1,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 2
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 409,
         "shape": "API error",
         "errorCode": "WORK_ORDER_INVALID_TRANSITION"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 409,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 8,
+        "errorCode": "WORK_ORDER_INVALID_TRANSITION"
+      }
     },
     {
       "name": "Start the work order",
       "service": "maintenance",
       "method": "PATCH",
       "route": "/work-orders/:id/status",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 4,
+        "pathParams": 1,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 1
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "work order",
         "assertion": "The assigned work order is now in progress"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 18
+      }
     },
     {
       "name": "Complete the work order with a summary",
       "service": "maintenance",
       "method": "PATCH",
       "route": "/work-orders/:id/status",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 4,
+        "pathParams": 1,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 2
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "work order",
         "assertion": "The work order is done"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 18
+      }
     },
     {
       "name": "Confirm the completed work order",
       "service": "maintenance",
       "method": "POST",
       "route": "/work-orders/:id/confirm",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 3,
+        "pathParams": 1,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "work order",
         "assertion": "The work order is confirmed"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 18
+      }
     },
     {
       "name": "Read the confirmed work order and its lifecycle history",
       "service": "maintenance",
       "method": "GET",
       "route": "/work-orders/:id",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 3,
+        "pathParams": 1,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "work order details",
         "assertion": "History records the six successful changes in order and includes the completion summary"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 22
+      }
     },
     {
       "name": "Read inbox unread count",
       "service": "notifications",
       "method": "GET",
       "route": "/notifications/unread-count",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 3,
         "pathParams": 0,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "unread count"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 1
+      }
     },
     {
       "name": "Receive the fixture assignment in the owner inbox",
       "service": "notifications",
       "method": "GET",
       "route": "/notifications",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 3,
         "pathParams": 0,
-        "queryParams": 0,
+        "queryParams": 2,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "paginated inbox",
         "assertion": "Page one contains the unread assignment for the fixture order"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 2
+      }
     },
     {
       "name": "Mark the fixture inbox entry read",
       "service": "notifications",
       "method": "PATCH",
       "route": "/notifications/:id/read",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
-        "pathParams": 0,
+        "headers": 3,
+        "pathParams": 1,
         "queryParams": 0,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "unread count"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 1
+      }
     },
     {
       "name": "Read the fixture inbox entry after marking it read",
       "service": "notifications",
       "method": "GET",
       "route": "/notifications",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 3,
         "pathParams": 0,
-        "queryParams": 0,
+        "queryParams": 2,
         "bodyFields": 0
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 200,
         "shape": "paginated inbox",
         "assertion": "The same fixture entry has a read timestamp"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 200,
+        "bodyKind": "object",
+        "problems": [],
+        "fieldCount": 2
+      }
     },
     {
       "name": "Log out the fixture client admin",
       "service": "identity",
       "method": "POST",
       "route": "/auth/logout",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 3,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 2
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 204,
         "shape": "empty body"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 204,
+        "bodyKind": "empty",
+        "problems": []
+      }
     },
     {
       "name": "Log out the fixture technician",
       "service": "identity",
       "method": "POST",
       "route": "/auth/logout",
-      "outcome": "skipped",
+      "outcome": "pass",
       "inputs": {
-        "headers": 0,
+        "headers": 3,
         "pathParams": 0,
         "queryParams": 0,
-        "bodyFields": 0
+        "bodyFields": 2
       },
-      "attempts": 0,
+      "attempts": 1,
       "retryStatuses": [],
       "expected": {
         "status": 204,
         "shape": "empty body"
       },
-      "actual": null,
-      "reason": "Service URL is unavailable"
+      "actual": {
+        "status": 204,
+        "bodyKind": "empty",
+        "problems": []
+      }
     }
   ]
 }

@@ -5,8 +5,8 @@ Notifications, and the frontend.
 
 ## Requirements
 
-- Git, Docker with Compose v2, and OpenSSL.
-- For Kubernetes, Kind v0.33.0, kubectl 1.37.x, Helm 4, and mkcert for a locally trusted certificate.
+- Git, Docker with Compose v2, OpenSSL, and mkcert for a locally trusted certificate.
+- For Kubernetes, Kind v0.33.0, kubectl 1.37.x, and Helm 4.
 
 ## Clone and configure
 
@@ -36,24 +36,30 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$jwtDir/jwt-k
 openssl pkey -in "$jwtDir/jwt-key.pem" -pubout | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 } END { print "" }'
 ```
 
-Export `GRAFANA_ADMIN_PASSWORD` with a password of your choice before starting either stack.
+Set `GRAFANA_ADMIN_PASSWORD`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` before starting
+either stack. Compose reads them from the shell or root `.env`. Export them in the shell for Kind.
+Keep the same storage credentials when restarting a stack with existing data.
+
+Use the existing certificate and key in `infra/nginx/certs` or create them if both files are absent.
+
+```sh
+mkdir -p infra/nginx/certs
+mkcert -install
+mkcert -cert-file infra/nginx/certs/domus.localhost.pem \
+  -key-file infra/nginx/certs/domus.localhost-key.pem domus.localhost
+```
 
 ## Docker Compose
-
-Set `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` in the root `.env` or export them
-before starting Compose. Generate separate local values with `openssl rand -hex 12`
-and `openssl rand -hex 24`. Compose uses them to create a private RustFS bucket.
 
 ```sh
 docker compose up --build -d --wait
 docker compose ps
 ```
 
-Open the frontend at `http://127.0.0.1:8080`. The built app uses
-`http://127.0.0.1:3001/api/v1` for Identity, `http://127.0.0.1:3002/api/v1` for Property,
-`http://127.0.0.1:3000/api/v1` for Maintenance, and `http://127.0.0.1:3003/api/v1`
-for Notifications. The pinned Notifications service exposes health and metrics and delivers
-test mail through `mailpit:1025`. Its `/api/v1/notifications` route currently returns `404`.
+Open the frontend at [domus.localhost](https://domus.localhost). The gateway serves all four
+API bases, `/ws` and signed photo downloads over HTTPS. The service ports 3000–3003 stay
+available on loopback for direct API and health checks. To use another HTTPS port or origin, set
+`COMPOSE_FRONTEND_PORT` and `COMPOSE_PUBLIC_ORIGIN` together and use a certificate for that host.
 
 Identity and Maintenance migrations run before their HTTP servers start. To load local data,
 set `SEED_PASSWORD` in `env/identity.env` before starting the stack, then run these commands.
@@ -96,32 +102,55 @@ services and writes redacted results to `tests/reports`. See the [HTTP runner se
 
 ## Kubernetes
 
-Set `CORS_ORIGIN=https://domus.localhost` in the four service env files. If you change
-`KUBE_POSTGRES_PASSWORD`, use the same password in the Postgres URLs. `KUBE_RABBITMQ_PASSWORD`
-sets the password for the `facility` management account.
+If you set `KUBE_POSTGRES_PASSWORD`, use the same password in the service database URLs.
+`KUBE_RABBITMQ_PASSWORD` sets the password for the `facility` management account.
 
 ```sh
-mkdir -p infra/nginx/certs
-mkcert -install
-mkcert -cert-file infra/nginx/certs/domus.localhost.pem \
-  -key-file infra/nginx/certs/domus.localhost-key.pem domus.localhost
 scripts/k8s-up.sh
 ```
 
 The script creates or reuses the `domus` Kind cluster, installs Traefik and the Gateway API CRDs,
 creates the runtime secrets, builds and loads the five `:local` images, and waits for the
-deployments to become ready. The frontend uses `/api/v1` through the local Gateway.
+deployments to become ready. The Identity and Maintenance init containers apply migrations.
+RustFS stores private photos on a persistent volume. The gateway passes the signed photo
+path and query through to RustFS, which checks the signature before serving the file.
+
+To seed a disposable cluster, set `SEED_PASSWORD` in `env/identity.env` before starting it.
+
+```sh
+kubectl --context kind-domus -n domus exec deployment/identity -- node dist/database/seed.js
+kubectl --context kind-domus -n domus exec deployment/property -- node dist/database/seed.js
+kubectl --context kind-domus -n domus exec -i statefulset/postgres -- \
+  psql -U postgres -d maintenance -v ON_ERROR_STOP=1 < seeds/work-order-sla.sql
+for service in identity property maintenance; do
+  kubectl --context kind-domus -n domus exec "deployment/$service" -- node dist/events-replay.js
+done
+kubectl --context kind-domus -n domus exec deployment/property -- \
+  node dist/work-orders/protection-readiness.js complete
+```
 
 In another terminal, run `scripts/port-forward.sh` for Grafana, Prometheus, RabbitMQ management,
 and Mailpit. Stop the forwards with Ctrl+C. Use `scripts/k8s-down.sh` to delete the Kind cluster
 and its data.
 
-## URLs and ports
+## API bases and local ports
+
+Both gateways use the same public HTTPS origin and route these bases.
+
+| Service       | Frontend base        | Routes                                                                                          |
+| ------------- | -------------------- | ----------------------------------------------------------------------------------------------- |
+| Identity      | `/api/v1`            | Auth, users, clients, registration, catalog plans, quotes, checkout, subscriptions and invoices |
+| Property      | `/api/property`      | Nodes, items and catalog                                                                        |
+| Maintenance   | `/api/maintenance`   | Dashboard, shifts and preventive schedules, work orders, messages and exports                   |
+| Notifications | `/api/notifications` | Inbox, failed deliveries and audit logs                                                         |
+
+Canonical `/api/v1` routes also work for all four services. The refresh cookie still uses
+`/api/v1/auth`. The inbox connects to `wss://domus.localhost/ws`. Notifications sends test mail
+to Mailpit in both stacks.
 
 | Service              | Docker Compose                                        | Kubernetes                                                 |
 | -------------------- | ----------------------------------------------------- | ---------------------------------------------------------- |
-| Frontend             | [127.0.0.1:8080](http://127.0.0.1:8080)               | [domus.localhost](https://domus.localhost)                 |
-| API                  | Ports 3000–3003 under `/api/v1`                       | [domus.localhost/api/v1](https://domus.localhost/api/v1)   |
+| Frontend and API     | [domus.localhost](https://domus.localhost)            | [domus.localhost](https://domus.localhost)                 |
 | Maintenance health   | [127.0.0.1:3000/health](http://127.0.0.1:3000/health) | `maintenance:3000/health` in the cluster                   |
 | Identity health      | [127.0.0.1:3001/health](http://127.0.0.1:3001/health) | `identity:3001/health` in the cluster                      |
 | Property health      | [127.0.0.1:3002/health](http://127.0.0.1:3002/health) | `property:3002/health` in the cluster                      |
@@ -130,9 +159,9 @@ and its data.
 | Prometheus           | [127.0.0.1:9090](http://127.0.0.1:9090)               | [localhost:9090](http://localhost:9090) via port-forward   |
 | RabbitMQ management  | [127.0.0.1:15672](http://127.0.0.1:15672)             | [localhost:15672](http://localhost:15672) via port-forward |
 | Mailpit              | [127.0.0.1:8025](http://127.0.0.1:8025)               | [localhost:8025](http://localhost:8025) via port-forward   |
-| Photo storage        | [127.0.0.1:9000](http://127.0.0.1:9000)               | Configured with the Maintenance storage endpoint           |
+| Photos               | Signed HTTPS links from the Maintenance API           | Signed HTTPS links from the Maintenance API                |
 
-The Kubernetes Gateway serves HTTPS on 443 and redirects HTTP on 80. Grafana's default username
+Both gateways serve HTTPS on 443 and redirect HTTP on 80. Grafana's default username
 is `admin`. Sign in to RabbitMQ management as `facility`.
 
 ## Service events
@@ -247,8 +276,8 @@ upload `report` images. JPEG, PNG, GIF, WebP, AVIF and HEIC/HEIF files are limit
 The work order detail includes logs, parts and attachments. Attachment responses include URLs
 that expire after five minutes.
 
-Uploads use a private bucket. Compose sends uploads to `http://storage:9000` and signs downloads
-for `http://127.0.0.1:9000`. For deployments with an existing bucket, set `S3_ENDPOINT`,
+Uploads use a private bucket. Compose and Kind send uploads to `http://storage:9000` and sign
+downloads for the public HTTPS origin. For deployments with an existing bucket, set `S3_ENDPOINT`,
 `S3_BUCKET`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` for Maintenance. Set
 `S3_PUBLIC_ENDPOINT` if browsers reach the storage server at a different URL. `S3_REGION`
 defaults to `us-east-1`. The keys need read, write and delete access to the `work-orders/` prefix.

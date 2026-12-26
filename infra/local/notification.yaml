@@ -27,6 +27,13 @@ spec:
           envFrom:
             - secretRef:
                 name: notification-env
+            - configMapRef:
+                name: gateway-origin
+          env:
+            - name: SMTP_HOST
+              value: mailpit
+            - name: SMTP_PORT
+              value: '1025'
           ports:
             - name: http
               containerPort: 3003

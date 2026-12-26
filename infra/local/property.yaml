@@ -27,6 +27,8 @@ spec:
           envFrom:
             - secretRef:
                 name: property-env
+            - configMapRef:
+                name: gateway-origin
           ports:
             - name: http
               containerPort: 3002

@@ -9,13 +9,31 @@ resources:
   - kubernetes/redis.yaml
   - kubernetes/rabbitmq.yaml
   - kubernetes/mailpit.yaml
+  - kubernetes/storage.yaml
   - kubernetes/prometheus.yaml
   - kubernetes/grafana.yaml
   - kubernetes/redis-exporter.yaml
   - workload
   - local
 
+patches:
+  - path: local/maintenance-runtime.yaml
+
 configMapGenerator:
+  - name: gateway-origin
+    literals:
+      - CORS_ORIGIN=https://domus.localhost
+      - WEB_APP_URL=https://domus.localhost
+  - name: storage-settings
+    literals:
+      - S3_ENDPOINT=http://storage:9000
+      - S3_PUBLIC_ENDPOINT=https://domus.localhost
+      - S3_BUCKET=facility-work-order-photos
+      - S3_REGION=us-east-1
+  - name: runtime-init
+    files:
+      - storage-init.mjs
+      - kubernetes/migrate.mjs
   - name: rabbitmq-plugins
     files:
       - enabled_plugins=monitoring/rabbitmq-enabled-plugins

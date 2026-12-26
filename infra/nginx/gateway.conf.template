@@ -1,0 +1,99 @@
+resolver 127.0.0.11 valid=5s ipv6=off;
+
+upstream identity_api {
+    zone identity_api 64k;
+    server identity:3001 resolve;
+}
+
+upstream property_api {
+    zone property_api 64k;
+    server property:3002 resolve;
+}
+
+upstream maintenance_api {
+    zone maintenance_api 64k;
+    server maintenance:3000 resolve;
+}
+
+upstream notification_api {
+    zone notification_api 64k;
+    server notification:3003 resolve;
+}
+
+upstream storage_api {
+    zone storage_api 64k;
+    server storage:9000 resolve;
+}
+
+upstream web_app {
+    zone web_app 64k;
+    server frontend:8080 resolve;
+}
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    '' close;
+}
+
+server {
+    listen 80;
+    return 308 ${PUBLIC_ORIGIN}$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    ssl_certificate /etc/nginx/certs/domus.localhost.pem;
+    ssl_certificate_key /etc/nginx/certs/domus.localhost-key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 6m;
+    access_log off;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+
+    location /api/property/ {
+        proxy_pass http://property_api/api/v1/;
+    }
+
+    location /api/maintenance/ {
+        proxy_pass http://maintenance_api/api/v1/;
+    }
+
+    location /api/notifications/ {
+        proxy_pass http://notification_api/api/v1/;
+    }
+
+    location ~ ^/api/v1/(auth|registration-requests|users|clients|plans|segments|cities|quotes|checkout|subscriptions|subscription-recovery|invoices)(/|$) {
+        proxy_pass http://identity_api;
+    }
+
+    location ~ ^/api/v1/(nodes|items|catalog)(/|$) {
+        proxy_pass http://property_api;
+    }
+
+    location ~ ^/api/v1/(work-orders|dashboard|schedules)(/|$) {
+        proxy_pass http://maintenance_api;
+    }
+
+    location ~ ^/api/v1/(notifications|audit-logs)(/|$) {
+        proxy_pass http://notification_api;
+    }
+
+    location = /ws {
+        proxy_read_timeout 75s;
+        proxy_pass http://notification_api;
+    }
+
+    location ^~ /${S3_BUCKET}/work-orders/ {
+        limit_except GET { deny all; }
+        proxy_pass http://storage_api;
+    }
+
+    location / {
+        proxy_pass http://web_app;
+    }
+}

@@ -20,9 +20,11 @@ x-identity-env: &identity-env
 x-maintenance-env: &maintenance-env
   env_file: ${FACILITY_ENV_DIR:-./env}/maintenance.env
 
+x-public-origin: &public-origin ${COMPOSE_PUBLIC_ORIGIN:-https://domus.localhost}
+
 x-work-order-storage: &work-order-storage
   S3_ENDPOINT: http://storage:9000
-  S3_PUBLIC_ENDPOINT: http://127.0.0.1:${COMPOSE_STORAGE_PORT:-9000}
+  S3_PUBLIC_ENDPOINT: *public-origin
   S3_BUCKET: ${COMPOSE_S3_BUCKET:-facility-work-order-photos}
   S3_REGION: us-east-1
   S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Set a local S3 access key}
@@ -118,8 +120,6 @@ services:
       RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:?Set a local S3 access key}
       RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?Set a local S3 secret key}
       RUSTFS_CONSOLE_ENABLE: 'false'
-    ports:
-      - '127.0.0.1:${COMPOSE_STORAGE_PORT:-9000}:9000'
     volumes:
       - storage-data:/data
     healthcheck:
@@ -134,26 +134,9 @@ services:
     depends_on:
       storage:
         condition: service_healthy
-    command:
-      - node
-      - -e
-      - |-
-        const { S3Client, HeadBucketCommand, CreateBucketCommand } = require('@aws-sdk/client-s3');
-        const { S3_ENDPOINT, S3_BUCKET, S3_REGION, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY } = process.env;
-        const client = new S3Client({
-          endpoint: S3_ENDPOINT,
-          region: S3_REGION,
-          forcePathStyle: true,
-          credentials: { accessKeyId: S3_ACCESS_KEY_ID, secretAccessKey: S3_SECRET_ACCESS_KEY },
-        });
-        const bucket = { Bucket: S3_BUCKET };
-        client.send(new HeadBucketCommand(bucket))
-          .catch(error => {
-            if (error.name !== 'NotFound') throw error;
-            return client.send(new CreateBucketCommand(bucket));
-          })
-          .finally(() => client.destroy())
-          .catch(error => { console.error(error); process.exitCode = 1; });
+    volumes:
+      - ./infra/storage-init.mjs:/app/storage-init.mjs:ro
+    command: [node, /app/storage-init.mjs]
 
   identity-migrate:
     <<: [*identity-env, *migrate]
@@ -173,7 +156,7 @@ services:
     <<: *identity-env
     build: ./backend/identity
     environment:
-      CORS_ORIGIN: http://127.0.0.1:${COMPOSE_FRONTEND_PORT:-8080}
+      CORS_ORIGIN: *public-origin
     ports:
       - '127.0.0.1:${COMPOSE_IDENTITY_PORT:-3001}:3001'
     depends_on:
@@ -189,7 +172,7 @@ services:
     build: ./backend/property
     env_file: ${FACILITY_ENV_DIR:-./env}/property.env
     environment:
-      CORS_ORIGIN: http://127.0.0.1:${COMPOSE_FRONTEND_PORT:-8080}
+      CORS_ORIGIN: *public-origin
     ports:
       - '127.0.0.1:${COMPOSE_PROPERTY_PORT:-3002}:3002'
     depends_on:
@@ -206,7 +189,7 @@ services:
     build: .
     environment:
       <<: *work-order-storage
-      CORS_ORIGIN: http://127.0.0.1:${COMPOSE_FRONTEND_PORT:-8080}
+      CORS_ORIGIN: *public-origin
     ports:
       - '127.0.0.1:${COMPOSE_MAINTENANCE_PORT:-3000}:3000'
     depends_on:
@@ -224,10 +207,10 @@ services:
     build: ./backend/notification
     env_file: ${FACILITY_ENV_DIR:-./env}/notification.env
     environment:
-      CORS_ORIGIN: http://127.0.0.1:${COMPOSE_FRONTEND_PORT:-8080}
+      CORS_ORIGIN: *public-origin
       SMTP_HOST: mailpit
       SMTP_PORT: '1025'
-      WEB_APP_URL: http://127.0.0.1:${COMPOSE_FRONTEND_PORT:-8080}
+      WEB_APP_URL: *public-origin
     ports:
       - '127.0.0.1:${COMPOSE_NOTIFICATIONS_PORT:-3003}:3003'
     depends_on:
@@ -246,15 +229,36 @@ services:
       context: ./frontend
       args:
         VITE_API_URL: ${VITE_API_URL:-/api/v1}
-        VITE_IDENTITY_URL: ${VITE_IDENTITY_URL:-http://127.0.0.1:${COMPOSE_IDENTITY_PORT:-3001}/api/v1}
-        VITE_PROPERTY_URL: ${VITE_PROPERTY_URL:-http://127.0.0.1:${COMPOSE_PROPERTY_PORT:-3002}/api/v1}
-        VITE_MAINTENANCE_URL: ${VITE_MAINTENANCE_URL:-http://127.0.0.1:${COMPOSE_MAINTENANCE_PORT:-3000}/api/v1}
-        VITE_NOTIFICATIONS_URL: ${VITE_NOTIFICATIONS_URL:-http://127.0.0.1:${COMPOSE_NOTIFICATIONS_PORT:-3003}/api/v1}
-    ports:
-      - '127.0.0.1:${COMPOSE_FRONTEND_PORT:-8080}:8080'
+        VITE_IDENTITY_URL: ${VITE_IDENTITY_URL:-/api/v1}
+        VITE_PROPERTY_URL: ${VITE_PROPERTY_URL:-/api/property}
+        VITE_MAINTENANCE_URL: ${VITE_MAINTENANCE_URL:-/api/maintenance}
+        VITE_NOTIFICATIONS_URL: ${VITE_NOTIFICATIONS_URL:-/api/notifications}
     healthcheck:
       <<: *healthcheck
       test: [CMD, wget, -q, --spider, 'http://127.0.0.1:8080/']
+
+  gateway:
+    image: nginx:1.30.8-alpine
+    environment:
+      PUBLIC_ORIGIN: *public-origin
+      S3_BUCKET: ${COMPOSE_S3_BUCKET:-facility-work-order-photos}
+    ports:
+      - '127.0.0.1:${COMPOSE_HTTP_PORT:-80}:80'
+      - '127.0.0.1:${COMPOSE_FRONTEND_PORT:-443}:443'
+    volumes:
+      - ./infra/nginx/gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${FACILITY_TLS_DIR:-./infra/nginx/certs}:/etc/nginx/certs:ro
+    depends_on:
+      frontend:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+      property:
+        condition: service_healthy
+      maintenance:
+        condition: service_healthy
+      notification:
+        condition: service_healthy
 
   redis-exporter:
     image: oliver006/redis_exporter:v1.99.0-alpine

@@ -17,11 +17,13 @@ export KUBE_RABBITMQ_PASSWORD="${KUBE_RABBITMQ_PASSWORD:-facility}"
 export KUBE_TLS_CERT_FILE="${KUBE_TLS_CERT_FILE:-$repoDir/infra/nginx/certs/domus.localhost.pem}"
 export KUBE_TLS_KEY_FILE="${KUBE_TLS_KEY_FILE:-$repoDir/infra/nginx/certs/domus.localhost-key.pem}"
 : "${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD}"
+: "${S3_ACCESS_KEY_ID:?Set S3_ACCESS_KEY_ID}"
+: "${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY}"
 
 services=(identity property maintenance notification)
 bootstrapArgs=()
 for service in "${services[@]}"; do
-  bootstrapArgs+=("$service=$repoDir/env/$service.env")
+  bootstrapArgs+=("$service=${FACILITY_ENV_DIR:-$repoDir/env}/$service.env")
 done
 for file in "$KUBE_TLS_CERT_FILE" "$KUBE_TLS_KEY_FILE" "${bootstrapArgs[@]#*=}"; do
   if [[ ! -f "$file" || ! -r "$file" ]]; then
@@ -61,10 +63,17 @@ taggedImages=()
 for index in "${!images[@]}"; do
   image="${images[$index]}:$imageTag"
   taggedImages+=("$image")
-  if (( $# == 0 )); then
-    docker build --tag "$image" "${buildContexts[$index]}"
-  else
+  if (( $# != 0 )); then
     docker pull "$image"
+  elif [[ "${buildContexts[$index]}" == frontend ]]; then
+    docker build --tag "$image" \
+      --build-arg "VITE_IDENTITY_URL=${VITE_IDENTITY_URL:-/api/v1}" \
+      --build-arg "VITE_PROPERTY_URL=${VITE_PROPERTY_URL:-/api/property}" \
+      --build-arg "VITE_MAINTENANCE_URL=${VITE_MAINTENANCE_URL:-/api/maintenance}" \
+      --build-arg "VITE_NOTIFICATIONS_URL=${VITE_NOTIFICATIONS_URL:-/api/notifications}" \
+      frontend
+  else
+    docker build --tag "$image" "${buildContexts[$index]}"
   fi
 done
 kind load docker-image --name domus "${taggedImages[@]}"

@@ -9,19 +9,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { fileURLToPath, URL } from 'node:url';
 
 const { AbortSignal, FormData, Headers, fetch } = globalThis;
 const root = fileURLToPath(new URL('../', import.meta.url));
 const servicePorts = {
   frontend: 'COMPOSE_FRONTEND_PORT',
+  http: 'COMPOSE_HTTP_PORT',
   identity: 'COMPOSE_IDENTITY_PORT',
   property: 'COMPOSE_PROPERTY_PORT',
   maintenance: 'COMPOSE_MAINTENANCE_PORT',
   notification: 'COMPOSE_NOTIFICATIONS_PORT',
   rabbitmq: 'COMPOSE_RABBITMQ_PORT',
   mailpit: 'COMPOSE_MAILPIT_PORT',
-  storage: 'COMPOSE_STORAGE_PORT',
+};
+const apiBases = {
+  identity: '/api/v1',
+  property: '/api/property',
+  maintenance: '/api/maintenance',
+  notification: '/api/notifications',
 };
 const backends = ['identity', 'property', 'maintenance', 'notification'];
 const requestTimeout = 10_000;
@@ -68,6 +75,29 @@ async function writeRuntimeEnv(directory, password) {
   }
 }
 
+async function trustTestCertificate(directory) {
+  const file = join(directory, 'domus.localhost.pem');
+  const result = spawnSync('openssl', [
+    'req',
+    '-x509',
+    '-newkey',
+    'rsa:2048',
+    '-nodes',
+    '-days',
+    '1',
+    '-subj',
+    '/CN=127.0.0.1',
+    '-addext',
+    'subjectAltName=IP:127.0.0.1',
+    '-keyout',
+    join(directory, 'domus.localhost-key.pem'),
+    '-out',
+    file,
+  ]);
+  if (result.status !== 0) throw new Error('Could not generate the Compose test certificate');
+  setDefaultCACertificates([...getCACertificates('default'), await readFile(file, 'utf8')]);
+}
+
 function composeRunner(directory, project, ports) {
   const env = {
     ...process.env,
@@ -75,6 +105,8 @@ function composeRunner(directory, project, ports) {
       Object.entries(servicePorts).map(([service, key]) => [key, String(ports[service])]),
     ),
     FACILITY_ENV_DIR: directory,
+    FACILITY_TLS_DIR: directory,
+    COMPOSE_PUBLIC_ORIGIN: 'https://127.0.0.1:' + ports.frontend,
     VITE_API_URL: '',
     VITE_IDENTITY_URL: '',
     VITE_PROPERTY_URL: '',
@@ -151,6 +183,12 @@ async function verifyFrontend(url) {
   };
   const html = await fetch(url.frontend, { signal: AbortSignal.timeout(requestTimeout) });
   assert.equal(html.status, 200);
+  const redirect = await fetch(url.http, {
+    redirect: 'manual',
+    signal: AbortSignal.timeout(requestTimeout),
+  });
+  assert.equal(redirect.status, 308);
+  assert.equal(redirect.headers.get('location'), url.frontend + '/');
   const entry = (await html.text()).match(/src="([^"]+\.js)"/)?.[1];
   assert.ok(entry, 'Frontend entry script is missing');
   const bundle = await fetch(new URL(entry, url.frontend), {
@@ -159,9 +197,9 @@ async function verifyFrontend(url) {
   assert.equal(bundle.status, 200);
   const javascript = await bundle.text();
   for (const [service, path] of Object.entries(targets)) {
-    const api = url[service] + '/api/v1';
-    assert.ok(javascript.includes(api), 'Frontend build is missing the ' + service + ' URL');
-    const preflight = await fetch(api + path, {
+    const base = apiBases[service];
+    assert.ok(javascript.includes(base), 'Frontend build is missing the ' + service + ' URL');
+    const preflight = await fetch(url.frontend + base + path, {
       method: 'OPTIONS',
       headers: {
         origin: url.frontend,
@@ -183,9 +221,7 @@ async function verifyFrontend(url) {
     );
     assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /idempotency-key/i);
   }
-  console.log(
-    'Frontend bundle contains all four API URLs and each API accepts the frontend origin',
-  );
+  console.log('HTTPS redirect, frontend bundle and all four API bases passed');
 }
 
 function apiClient(url) {
@@ -197,7 +233,7 @@ function apiClient(url) {
       headers.set('content-type', 'application/json');
       body = JSON.stringify(body);
     }
-    const response = await fetch(url[service] + '/api/v1' + path, {
+    const response = await fetch(url.frontend + apiBases[service] + path, {
       method,
       headers,
       body,
@@ -271,17 +307,50 @@ async function verifyWorkOrder(compose, api, url, password) {
         body: { email, password, client: 'web' },
       })
     ).accessToken;
-  const admin = await login('admin@private.facility.test');
-  const reporter = await login('user@private.facility.test');
-  const dispatcher = await login('dispatcher@facility.test');
-  const technician = await login('electrician@facility.test');
+  const admin = await login('admin@business.facility.test');
+  const technician = await login('technician@business.facility.test');
   const { userId: assigneeId } = await api('identity', '/users/me', { token: technician });
   assert.ok(assigneeId, 'Seeded technician profile is missing a user ID');
+  await api('identity', '/users/' + assigneeId, {
+    method: 'PATCH',
+    token: admin,
+    body: { cityCodes: ['tirana'], skills: ['electrical'] },
+  });
+  await waitFor('Maintenance technician projection', async () => {
+    const { technicians } = await api('maintenance', '/schedules', { token: admin });
+    return technicians.some(
+      ({ userId, cityCodes }) => userId === assigneeId && cityCodes.includes('tirana'),
+    );
+  });
+  const day = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Tirane',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  await api('maintenance', '/schedules/shifts', {
+    method: 'POST',
+    status: 204,
+    token: admin,
+    body: {
+      technicianId: assigneeId,
+      cityCode: 'tirana',
+      weekday: new Date(day + 'T00:00:00Z').getUTCDay() || 7,
+      startMinute: 0,
+      endMinute: 1440,
+    },
+  });
   const { id: location } = await api('property', '/nodes', {
     method: 'POST',
     status: 201,
     token: admin,
-    body: { type: 'location', name: 'Workshop', address: '1 Test Lane', covered: true },
+    body: {
+      type: 'location',
+      name: 'Workshop',
+      city: 'Tirana',
+      address: 'Rruga Sami Frashëri 16',
+      covered: true,
+    },
   });
   const { id: room } = await api('property', '/nodes', {
     method: 'POST',
@@ -317,7 +386,7 @@ async function verifyWorkOrder(compose, api, url, password) {
           'maintenance',
           '-Atc',
           'SELECT EXISTS (SELECT 1 FROM item_projections WHERE covered) AND ' +
-            "EXISTS (SELECT 1 FROM client_mode_projections WHERE maintenance_mode = 'managed') AND " +
+            "EXISTS (SELECT 1 FROM client_mode_projections WHERE maintenance_mode = 'self') AND " +
             'EXISTS (SELECT 1 FROM technician_projections WHERE active)',
         ],
         { read: true },
@@ -326,7 +395,7 @@ async function verifyWorkOrder(compose, api, url, password) {
   const order = await api('maintenance', '/work-orders', {
     method: 'POST',
     status: 201,
-    token: reporter,
+    token: admin,
     key: randomUUID(),
     body: {
       itemId: item.id,
@@ -372,11 +441,11 @@ async function verifyWorkOrder(compose, api, url, password) {
     'complete',
   ]);
   assert.equal((await archive(409)).code, 'NODE_HAS_OPEN_WORK_ORDERS');
-  await verifyPhoto(api, path, reporter, url.storage);
+  await verifyPhoto(api, path, admin, url.frontend);
 
   await api('maintenance', path + '/assignment', {
     method: 'PATCH',
-    token: dispatcher,
+    token: admin,
     body: { assigneeId },
   });
   await api('maintenance', path + '/acknowledge', { method: 'POST', token: technician });
@@ -384,14 +453,15 @@ async function verifyWorkOrder(compose, api, url, password) {
     await api('maintenance', path + '/status', {
       method: 'PATCH',
       token: technician,
-      body: { status },
+      body:
+        status === 'done' ? { status, workSummary: 'Replaced the damaged outlet.' } : { status },
     });
   }
   await checkProtection(5, true);
   assert.equal((await archive(409)).code, 'NODE_HAS_OPEN_WORK_ORDERS');
   const confirmation = await api('maintenance', path + '/confirm', {
     method: 'POST',
-    token: reporter,
+    token: admin,
   });
   assert.equal(confirmation.status, 'confirmed');
   await checkProtection(6, false);
@@ -409,13 +479,15 @@ async function run() {
     const url = Object.fromEntries(
       Object.entries(ports).map(([service, port]) => [service, 'http://127.0.0.1:' + port]),
     );
+    url.frontend = 'https://127.0.0.1:' + ports.frontend;
     const password = randomBytes(20).toString('hex') + '!Aa';
     await writeRuntimeEnv(directory, password);
+    await trustTestCertificate(directory);
     await writeFile(join(directory, 'compose.env'), '', { mode: 0o600 });
     compose = composeRunner(directory, project, ports);
     compose(['config', '--quiet']);
     started = true;
-    compose(['up', '--build', '-d', '--wait', '--wait-timeout', '120', 'frontend', ...backends]);
+    compose(['up', '--build', '-d', '--wait', '--wait-timeout', '120', 'gateway']);
     for (const service of backends) {
       const response = await fetch(url[service] + '/health', {
         signal: AbortSignal.timeout(requestTimeout),
