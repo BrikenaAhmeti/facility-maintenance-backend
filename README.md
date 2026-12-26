@@ -89,6 +89,11 @@ seeds, consumer readiness, all three replays, Mailpit delivery, and the report-t
 flow. It also checks that signed photo URLs open from the host and that unsigned reads fail.
 The script prints service logs when a check fails and removes its containers and volumes.
 
+### HTTP contract tests
+
+Run `npm run test:api` against an isolated local or cluster stack. The runner checks all four
+services and writes redacted results to `tests/reports`. See the [HTTP runner setup](tests/api/README.md).
+
 ## Kubernetes
 
 Set `CORS_ORIGIN=https://domus.localhost` in the four service env files. If you change
